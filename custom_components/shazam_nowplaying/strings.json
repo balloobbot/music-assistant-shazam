@@ -1,0 +1,35 @@
+{
+  "config_entries": {
+    "interval": {
+      "label": "Recognition interval",
+      "description": "Seconds between two Shazam requests while a live source plays. Shazam throttles bursts, so shorter is not always faster."
+    },
+    "window": {
+      "label": "Audio sent to Shazam",
+      "description": "Seconds of audio per request. Shazam's own clients send 12 seconds and answers nothing at all from 15 seconds upward."
+    },
+    "silence_dbfs": {
+      "label": "Silence gate",
+      "description": "Level in dBFS below which a window is not sent. Skips a run-out groove, a needle drop and a paused stylus."
+    },
+    "consensus": {
+      "label": "Answers that must agree",
+      "description": "How many identical answers in a row report a track. Two rejects most false positives from surface noise on a worn record."
+    },
+    "show_position": {
+      "label": "Show the position in the track",
+      "description": "Report how far into the recognised track the window matched, so the player shows progress instead of only the title."
+    },
+    "radio": {
+      "label": "Also recognise radio stations",
+      "description": "Recognise what a radio station plays when the station sends no metadata of its own. Stations that report their own metadata are left alone."
+    },
+    "source_label": {
+      "label": "Show the source name",
+      "description": "Show the radio station or the line-in next to the album, so the player still says which input is playing once a track has been recognised."
+    }
+  },
+  "manifest": {
+    "description": "Identifies what plays on a live source such as a turntable or line-in with Shazam and reports it as now-playing metadata."
+  }
+}

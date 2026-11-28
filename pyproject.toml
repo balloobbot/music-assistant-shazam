@@ -1,0 +1,40 @@
+[project]
+name = "music-assistant-shazam"
+version = "0.1.0"
+description = "Music Assistant provider that identifies a live input with Shazam"
+requires-python = ">=3.14"
+dependencies = ["shazamio==0.9.0"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["ALL"]
+extend-select = ["D213"]
+# Mirrors music-assistant/server's pyproject so the provider lints the same way
+# there as it does here.
+ignore = [
+  "ANN002", "ANN003", "ANN401", "D203", "D417", "EM101", "EM102", "FIX002",
+  "PLR2004", "PGH004", "PD011", "S101", "TC001", "TC003", "TD002", "TD003",
+  "TD004", "TRY003", "TRY400", "COM812", "ASYNC109", "ASYNC110", "N818",
+  "E501", "ASYNC240", "UP047", "PLW0108", "CPY001", "LOG004", "FURB110",
+  "FBT001", "FBT002", "FBT003", "ANN001", "ANN202", "PTH118", "PTH120",
+  "PTH123", "S106", "SLF001", "SIM102", "PERF401", "ARG002", "B904", "S324",
+  "S304", "TRY300", "S608", "ANN204", "ISC004", "PLR0917", "D212",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "PLC0415"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["music_assistant", "shazam_nowplaying"]
+
+[tool.ruff.lint.flake8-pytest-style]
+fixture-parentheses = false
+mark-parentheses = false
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["custom_components/shazam_nowplaying"]
+testpaths = ["tests"]

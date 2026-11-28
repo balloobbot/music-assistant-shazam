@@ -1,0 +1,380 @@
+"""
+Integration tests of the provider against the real Music Assistant base class.
+
+These need ``music_assistant`` importable, so they only run inside an MA
+environment (a checkout, or the beta container). The standalone recogniser
+tests next to this file run anywhere.
+
+The Shazam client is faked: what is under test is the provider's own logic —
+lifecycle, silence gate, consensus, reporting — not Shazam.
+"""
+
+# ruff: noqa: INP001
+
+from __future__ import annotations
+
+import asyncio
+import struct
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+pytest.importorskip("music_assistant")
+
+from music_assistant_models.config_entries import ProviderConfig
+from music_assistant_models.enums import (
+    ContentType,
+    MediaType,
+    ProviderStage,
+    ProviderType,
+    StreamType,
+)
+from music_assistant_models.media_items import AudioFormat
+from music_assistant_models.provider import ProviderManifest
+from music_assistant_models.streamdetails import StreamDetails, StreamMetadata
+
+from music_assistant.providers.shazam_nowplaying.provider import (
+    ShazamNowPlayingProvider,
+)
+
+PCM = AudioFormat(content_type=ContentType.PCM_S16LE, sample_rate=8000, bit_depth=16, channels=2)
+SECOND = PCM.sample_rate * PCM.channels * 2
+ANSWER = {
+    "matches": [{"id": "1", "offset": 42.0, "timeskew": 0.0002}],
+    "track": {
+        "key": "813096976",
+        "title": "Wódeczka",
+        "subtitle": "Nocny Kochanek",
+        "images": {"coverarthq": "https://example.test/cover.jpg"},
+        "sections": [{"type": "SONG", "metadata": [{"title": "Album", "text": "Urwany film"}]}],
+    },
+}
+
+
+class FakeMass:
+    """The small part of MusicAssistant a provider touches while recognising."""
+
+    def __init__(self) -> None:
+        """Build the fake controller surface the provider talks to."""
+        self.cache = MagicMock()
+        self.streams = MagicMock()
+        self.music = MagicMock()
+        self.music.get_library_item_by_prov_id = AsyncMock(
+            return_value=SimpleNamespace(name="Radio Freccia")
+        )
+        self.streams.audio_analysis.get_audio_analysis_version = AsyncMock(return_value=None)
+        self.shown: list[tuple[str, StreamMetadata]] = []
+        self.accept = True
+
+        def show(_provider: Any, session_key: str, metadata: StreamMetadata) -> bool:
+            self.shown.append((session_key, metadata))
+            return self.accept
+
+        self.streams.audio_analysis.show_stream_metadata = show
+
+    def create_task(self, coro: Any) -> asyncio.Task[Any]:
+        """Run provider tasks on the test loop."""
+        return asyncio.create_task(coro)
+
+
+class FakeShazam:
+    """A Shazam client that answers the same track every time."""
+
+    def __init__(self, answer: Any = None) -> None:
+        """Keep the canned answer and a request counter."""
+        self.answer = ANSWER if answer is None else answer
+        self.calls = 0
+
+    async def recognize(self, data: bytes) -> Any:
+        """Count the request and answer."""
+        self.calls += 1
+        return self.answer
+
+    async def close(self) -> None:
+        """Match the real client's teardown."""
+        return
+
+
+def _provider(mass: FakeMass | None = None) -> ShazamNowPlayingProvider:
+    """Build a provider with test defaults and a fake mass."""
+    config = ProviderConfig(
+        type=ProviderType.AUDIO_ANALYSIS,
+        domain="shazam_nowplaying",
+        instance_id="shazam_nowplaying--test",
+        values={},
+    )
+    manifest = ProviderManifest(
+        type=ProviderType.AUDIO_ANALYSIS,
+        domain="shazam_nowplaying",
+        name="Shazam Now Playing",
+        description="test",
+        codeowners=["@test"],
+        stage=ProviderStage.EXPERIMENTAL,
+    )
+    provider = ShazamNowPlayingProvider(mass or FakeMass(), manifest, config)
+    # Config entries are persisted through the mass config store in real life; the
+    # defaults are what these tests exercise.
+    provider.get_config_value = lambda _key, default=None, **_: default  # type: ignore[method-assign]
+    return provider
+
+
+def _streamdetails(media_type: MediaType = MediaType.AUDIO_SOURCE) -> StreamDetails:
+    """Return the stream details of a live source."""
+    return StreamDetails(
+        provider="sendspin--test",
+        item_id="turntable",
+        audio_format=PCM,
+        media_type=media_type,
+        stream_type=StreamType.CUSTOM,
+    )
+
+
+def _tone_float(seconds: float) -> bytes:
+    """Return a loud float32 tone, the format a Sendspin source declares."""
+    frame = struct.pack("<ff", 0.6, 0.6)
+    return frame * int(PCM.sample_rate * seconds)
+
+
+def _tone(seconds: float) -> bytes:
+    """Return a loud square wave so the silence gate lets it through."""
+    frames = int(PCM.sample_rate * seconds)
+    sample = struct.pack("<h", 20000) * PCM.channels
+    return sample * frames
+
+
+async def _wait_for(predicate: Any, timeout: float = 3.0) -> None:
+    """Wait until the predicate holds, or fail the test."""
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+async def test_recognises_and_reports_a_live_source() -> None:
+    """Audio above the gate is recognised and reported to the player."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    session_id = "session-1"
+
+    assert await provider.start_analysis(session_id, _streamdetails(), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    (key, metadata) = mass.shown[0]
+    assert key == session_id
+    assert (metadata.title, metadata.artist) == ("Wódeczka", "Nocny Kochanek")
+    assert metadata.album == "Urwany film"
+    assert metadata.image_url == "https://example.test/cover.jpg"
+    await provider.cancel(session_id)
+
+
+async def test_silence_is_never_sent() -> None:
+    """A silent live source costs no Shazam request."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    shazam = FakeShazam()
+    provider._shazam = shazam
+    session_id = "session-2"
+
+    await provider.start_analysis(session_id, _streamdetails(), PCM)
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, b"\x00" * SECOND * 13)
+    await asyncio.sleep(0.3)
+
+    assert shazam.calls == 0
+    assert mass.shown == []
+    await provider.cancel(session_id)
+
+
+async def test_one_answer_is_not_enough() -> None:
+    """The default consensus asks for two agreeing answers."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    shazam = FakeShazam()
+    provider._shazam = shazam
+    session_id = "session-3"
+
+    await provider.start_analysis(session_id, _streamdetails(), PCM)
+    state = provider._state[session_id]
+    state.interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: shazam.calls == 1)
+    assert mass.shown == []
+
+    await _wait_for(lambda: bool(mass.shown))
+    await provider.cancel(session_id)
+
+
+async def test_a_refused_report_stops_recognition() -> None:
+    """When the source reports its own metadata the recogniser stands down."""
+    mass = FakeMass()
+    mass.accept = False
+    provider = _provider(mass)
+    shazam = FakeShazam()
+    provider._shazam = shazam
+    session_id = "session-4"
+
+    await provider.start_analysis(session_id, _streamdetails(), PCM)
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: provider._state[session_id].stopped)
+    calls = shazam.calls
+    await asyncio.sleep(0.2)
+
+    assert shazam.calls == calls
+    await provider.cancel(session_id)
+
+
+async def test_only_live_sources_are_accepted() -> None:
+    """A track is not a live source and is left to the analysing providers."""
+    provider = _provider()
+    provider._shazam = FakeShazam()
+
+    assert await provider.start_analysis("s", _streamdetails(MediaType.TRACK), PCM) is False
+    assert provider._state == {}
+
+
+async def test_an_unsupported_bit_depth_is_declined() -> None:
+    """A width that cannot be converted to 16-bit is declined up front."""
+    provider = _provider()
+    provider._shazam = FakeShazam()
+    details = _streamdetails()
+    details.audio_format = AudioFormat(
+        content_type=ContentType.PCM_S16LE, sample_rate=8000, bit_depth=8, channels=2
+    )
+
+    assert await provider.start_analysis("s", details, details.audio_format) is False
+
+
+async def test_finalize_stores_nothing() -> None:
+    """A live source produces no analysis row."""
+    provider = _provider()
+    provider._shazam = FakeShazam()
+
+    assert await provider._finalize("nope") is None
+
+
+async def test_radio_is_recognised_by_default() -> None:
+    """A radio station that sends no metadata is recognised like a live source."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    session_id = "radio-1"
+    details = _streamdetails(MediaType.RADIO)
+    details.duration = None
+
+    assert await provider.start_analysis(session_id, details, PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    (_, metadata) = mass.shown[0]
+    assert metadata.title == "Wódeczka"
+    await provider.cancel(session_id)
+
+
+async def test_radio_can_be_switched_off() -> None:
+    """With the option off, only live sources are recognised."""
+    provider = _provider()
+    provider._shazam = FakeShazam()
+    provider.get_config_value = (  # type: ignore[method-assign]
+        lambda key, default=None, **_: False if key == "radio" else default
+    )
+
+    assert await provider.start_analysis("r", _streamdetails(MediaType.RADIO), PCM) is False
+    assert await provider.start_analysis("s", _streamdetails(), PCM) is True
+
+
+async def test_a_float_source_is_converted_and_recognised() -> None:
+    """A 32-bit float source is downconverted before it reaches Shazam."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    audio_format = AudioFormat(
+        content_type=ContentType.PCM_F32LE, sample_rate=8000, bit_depth=32, channels=2
+    )
+    details = StreamDetails(
+        provider="sendspin--test",
+        item_id="turntable",
+        audio_format=audio_format,
+        media_type=MediaType.AUDIO_SOURCE,
+        stream_type=StreamType.CUSTOM,
+    )
+    session_id = "float-1"
+
+    assert await provider.start_analysis(session_id, details, audio_format) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone_float(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    (_, metadata) = mass.shown[0]
+    assert metadata.title == "Wódeczka"
+    await provider.cancel(session_id)
+
+
+async def test_the_station_name_joins_the_album_line() -> None:
+    """A recognised track keeps showing which station it came from."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    session_id = "radio-label"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    (_, metadata) = mass.shown[0]
+    assert metadata.album == "Urwany film · Radio Freccia"
+    await provider.cancel(session_id)
+
+
+async def test_the_source_name_can_be_switched_off() -> None:
+    """With the option off the album line holds only the album."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    provider.get_config_value = (  # type: ignore[method-assign]
+        lambda key, default=None, **_: False if key == "source_label" else default
+    )
+    session_id = "radio-nolabel"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    (_, metadata) = mass.shown[0]
+    assert metadata.album == "Urwany film"
+    await provider.cancel(session_id)
+
+
+async def test_a_line_in_is_labelled_with_its_device() -> None:
+    """An input named "Line-in" is shown with the device it belongs to."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    source = SimpleNamespace(item_id="turntable", name="Line-in", owner_player_id=None)
+
+    class _SourceProvider:
+        async def get_audio_sources(self) -> list[SimpleNamespace]:
+            """Return the one input the plugin exposes."""
+            return [source]
+
+    mass.get_provider = lambda _provider_id: _SourceProvider()
+    mass.players = SimpleNamespace(
+        get_audio_source_name=lambda _source, _pid: "Line-in (Turntable Pi)"
+    )
+    session_id = "vinyl-label"
+
+    assert await provider.start_analysis(session_id, _streamdetails(), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    (_, metadata) = mass.shown[0]
+    assert metadata.album == "Urwany film · Line-in (Turntable Pi)"
+    await provider.cancel(session_id)
