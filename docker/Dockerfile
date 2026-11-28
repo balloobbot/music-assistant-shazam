@@ -12,5 +12,5 @@ FROM ${BASE}
 RUN /app/venv/bin/uv pip install --python /app/venv/bin/python --no-cache \
         shazamio==0.9.0
 
-COPY custom_components/shazam_nowplaying \
+COPY shazam_nowplaying \
      /app/venv/lib/python3.14/site-packages/music_assistant/providers/shazam_nowplaying

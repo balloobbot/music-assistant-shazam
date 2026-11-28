@@ -1,4 +1,3 @@
-# ruff: noqa: INP001
 """Unit tests for the transport-agnostic Shazam recogniser."""
 
 from __future__ import annotations
@@ -11,7 +10,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from recognizer import (
+
+from shazam_nowplaying.recognizer import (
     WINDOW_SECONDS,
     PcmRing,
     downconvert_to_s16,

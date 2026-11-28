@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -53,7 +54,7 @@ def decode_window(path: str, offset: float, seconds: float) -> bytes:
     return subprocess.run(command, check=True, capture_output=True).stdout
 
 
-async def check_window(shazam, path: str, offset: float, window: float) -> None:
+async def check_window(shazam: Any, path: str, offset: float, window: float) -> None:
     """Feed a window through the ring and report what Shazam answers."""
     pcm = decode_window(path, offset, window + 3.0)
     ring = PcmRing.for_format(SAMPLE_RATE, CHANNELS)

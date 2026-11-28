@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <title>Shazam Now Playing</title>
+  <path fill="#3b82f6" d="M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/>
+  <path fill="#1e3a8a" d="M6 10a1 1 0 0 1 2 0 4 4 0 0 0 8 0 1 1 0 0 1 2 0 6 6 0 0 1-5 5.9V19h2.5a1 1 0 0 1 0 2h-7a1 1 0 0 1 0-2H11v-3.1A6 6 0 0 1 6 10z"/>
+  <circle cx="18.5" cy="6.5" r="1.5" fill="#f59e0b"/>
+</svg>

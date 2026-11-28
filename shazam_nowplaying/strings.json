@@ -1,8 +1,12 @@
 {
+  "manifest": {
+    "name": "Shazam Now Playing",
+    "description": "Identifies what a live input such as a turntable, or a radio station that sends no titles of its own, plays, with Shazam."
+  },
   "config_entries": {
     "interval": {
       "label": "Recognition interval",
-      "description": "Seconds between two Shazam requests while a live source plays. Shazam throttles bursts, so shorter is not always faster."
+      "description": "Seconds between two Shazam requests while a source plays. Shazam throttles bursts, so shorter is not always faster."
     },
     "window": {
       "label": "Audio sent to Shazam",
@@ -16,20 +20,17 @@
       "label": "Answers that must agree",
       "description": "How many identical answers in a row report a track. Two rejects most false positives from surface noise on a worn record."
     },
-    "show_position": {
-      "label": "Show the position in the track",
-      "description": "Report how far into the recognised track the window matched, so the player shows progress instead of only the title."
+    "source_label": {
+      "label": "Show the source name",
+      "description": "Show the radio station or the live input next to the album, so the player still says which source is playing once a track has been recognised."
     },
     "radio": {
       "label": "Also recognise radio stations",
       "description": "Recognise what a radio station plays when the station sends no metadata of its own. Stations that report their own metadata are left alone."
     },
-    "source_label": {
-      "label": "Show the source name",
-      "description": "Show the radio station or the line-in next to the album, so the player still says which input is playing once a track has been recognised."
+    "show_position": {
+      "label": "Show the position in the track",
+      "description": "Report how far into the recognised track the window matched, so the player shows progress instead of only the title."
     }
-  },
-  "manifest": {
-    "description": "Identifies what plays on a live source such as a turntable or line-in with Shazam and reports it as now-playing metadata."
   }
 }
