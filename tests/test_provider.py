@@ -55,8 +55,8 @@ class FakeMass:
     def __init__(self) -> None:
         """Build the fake controller surface the provider talks to."""
         self.cache = MagicMock()
-        self.get_provider = MagicMock(return_value=None)
-        self.players = MagicMock()
+        self.get_provider: Any = MagicMock(return_value=None)
+        self.players: Any = MagicMock()
         self.streams = MagicMock()
         self.music = MagicMock()
         self.music.get_library_item_by_prov_id = AsyncMock(
