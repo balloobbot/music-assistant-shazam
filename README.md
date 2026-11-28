@@ -74,6 +74,19 @@ live source ──1 s PCM──► process_pcm_chunk ─► ring buffer (window 
 | Antyradio (live, four different feeds) | never matched; a talk-heavy station with no ICY titles either |
 | Vinyl through the Sendspin line-in | matched and shown on a player in another room |
 
+## Inspiration and credits
+
+The idea comes from [**dejavu**](https://github.com/worldveil/dejavu) — the Python audio
+fingerprinting library that made "capture the audio, fingerprint it, match it, show what
+plays" a weekend project for a lot of people. Its pipeline (spectrogram peaks, locality
+sensitive hashes, offset matching) is what this provider does in spirit; it keeps the shape
+and swaps the local fingerprint database for Shazam's index, so nothing has to be
+pre-indexed and a record that was never in a library can still be recognised.
+
+Recognition itself is [**shazamio**](https://github.com/shazamio/ShazamIO), an asyncio
+client of Shazam's own API, and the provider plugs into Music Assistant through its
+audio-analysis live-source hooks.
+
 ## Licence
 
 Apache-2.0.
