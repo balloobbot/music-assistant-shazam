@@ -100,33 +100,30 @@ def downconvert_to_s16(pcm: bytes, sample_width: int, *, float_samples: bool) ->
     if sample_width == 3:
         # 24-bit little-endian: the upper two bytes of each sample are the s16 value
         usable = len(pcm) - len(pcm) % 3
-        out = bytearray(usable // 3 * 2)
+        trimmed = bytearray(usable // 3 * 2)
         for index in range(0, usable, 3):
             offset = index // 3 * 2
-            out[offset] = pcm[index + 1]
-            out[offset + 1] = pcm[index + 2]
-        return bytes(out)
+            trimmed[offset] = pcm[index + 1]
+            trimmed[offset + 1] = pcm[index + 2]
+        return bytes(trimmed)
     if sample_width == 4:
         if float_samples:
-            values = array("f")
-            values.frombytes(pcm[: len(pcm) - len(pcm) % 4])
+            floats: array[float] = array("f")
+            floats.frombytes(pcm[: len(pcm) - len(pcm) % 4])
             if sys.byteorder == "big":
-                values.byteswap()
-            out = array(
-                "h",
-                (int(max(-1.0, min(1.0, value)) * 32767) for value in values),
-            )
+                floats.byteswap()
+            from_float = array("h", (int(max(-1.0, min(1.0, value)) * 32767) for value in floats))
             if sys.byteorder == "big":
-                out.byteswap()
-            return out.tobytes()
-        values = array("i")
-        values.frombytes(pcm[: len(pcm) - len(pcm) % 4])
+                from_float.byteswap()
+            return from_float.tobytes()
+        integers: array[int] = array("i")
+        integers.frombytes(pcm[: len(pcm) - len(pcm) % 4])
         if sys.byteorder == "big":
-            values.byteswap()
-        out = array("h", (value >> 16 for value in values))
+            integers.byteswap()
+        from_int = array("h", (value >> 16 for value in integers))
         if sys.byteorder == "big":
-            out.byteswap()
-        return out.tobytes()
+            from_int.byteswap()
+        return from_int.tobytes()
     msg = f"unsupported sample width: {sample_width}"
     raise ValueError(msg)
 

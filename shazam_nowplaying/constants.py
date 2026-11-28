@@ -29,7 +29,9 @@ MAX_WINDOW: Final[int] = 12
 SUPPORTED_BIT_DEPTHS: Final[frozenset[int]] = frozenset({16, 24, 32})
 
 # Below this level a window is silence, a run-out groove or a needle drop.
-DEFAULT_SILENCE_DBFS: Final[float] = -45.0
+DEFAULT_SILENCE_DBFS: Final[int] = -45
+MIN_SILENCE_DBFS: Final[int] = -80
+MAX_SILENCE_DBFS: Final[int] = 0
 
 # How many identical answers in a row decide that a track is really playing.
 DEFAULT_CONSENSUS: Final[int] = 2

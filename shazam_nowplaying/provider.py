@@ -16,8 +16,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from music_assistant_models.config_entries import ConfigEntry, ConfigEntryType
-from music_assistant_models.enums import MediaType
+from music_assistant_models.config_entries import ConfigEntry
+from music_assistant_models.enums import ConfigEntryType, MediaType
 from music_assistant_models.streamdetails import StreamMetadata
 
 from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
@@ -39,9 +39,11 @@ from .constants import (
     DEFAULT_WINDOW,
     MAX_CONSENSUS,
     MAX_INTERVAL,
+    MAX_SILENCE_DBFS,
     MAX_WINDOW,
     MIN_CONSENSUS,
     MIN_INTERVAL,
+    MIN_SILENCE_DBFS,
     MIN_WINDOW,
     REQUEST_TIMEOUT,
     RING_SLACK_SECONDS,
@@ -116,9 +118,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             ),
             ConfigEntry(
                 key=CONF_SILENCE,
-                type=ConfigEntryType.FLOAT,
+                type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_SILENCE_DBFS,
-                range=(-80.0, 0.0),
+                range=(MIN_SILENCE_DBFS, MAX_SILENCE_DBFS),
                 required=False,
                 advanced=True,
             ),

@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import struct
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -55,6 +55,8 @@ class FakeMass:
     def __init__(self) -> None:
         """Build the fake controller surface the provider talks to."""
         self.cache = MagicMock()
+        self.get_provider = MagicMock(return_value=None)
+        self.players = MagicMock()
         self.streams = MagicMock()
         self.music = MagicMock()
         self.music.get_library_item_by_prov_id = AsyncMock(
@@ -112,8 +114,15 @@ def _provider(mass: FakeMass | None = None) -> ShazamNowPlayingProvider:
     provider = ShazamNowPlayingProvider(mass or FakeMass(), manifest, config)
     # Config entries are persisted through the mass config store in real life; the
     # defaults are what these tests exercise.
-    provider.get_config_value = lambda _key, default=None, **_: default  # type: ignore[method-assign]
+    _set_config(provider)
     return provider
+
+
+def _set_config(provider: ShazamNowPlayingProvider, **overrides: Any) -> None:
+    """Replace the persisted config lookup with what a test needs."""
+    cast("Any", provider).get_config_value = lambda key, default=None, **_: overrides.get(
+        key, default
+    )
 
 
 def _streamdetails(media_type: MediaType = MediaType.AUDIO_SOURCE) -> StreamDetails:
@@ -276,9 +285,7 @@ async def test_radio_can_be_switched_off() -> None:
     """With the option off, only live sources are recognised."""
     provider = _provider()
     provider._shazam = FakeShazam()
-    provider.get_config_value = (  # type: ignore[method-assign]
-        lambda key, default=None, **_: False if key == "radio" else default
-    )
+    _set_config(provider, radio=False)
 
     assert await provider.start_analysis("r", _streamdetails(MediaType.RADIO), PCM) is False
     assert await provider.start_analysis("s", _streamdetails(), PCM) is True
@@ -333,9 +340,7 @@ async def test_the_source_name_can_be_switched_off() -> None:
     mass = FakeMass()
     provider = _provider(mass)
     provider._shazam = FakeShazam()
-    provider.get_config_value = (  # type: ignore[method-assign]
-        lambda key, default=None, **_: False if key == "source_label" else default
-    )
+    _set_config(provider, source_label=False)
     session_id = "radio-nolabel"
 
     assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
