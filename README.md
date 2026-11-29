@@ -36,12 +36,14 @@ only need touching when a source misbehaves are under *Advanced*.
 | Show the source name | on | normal | append the station or input to the album line; also what the fallback shows |
 | Also recognise radio stations | on | normal | stations that send their own metadata are left alone |
 | Show the position in the track | off | normal | report the matched offset as progress |
-| Recognition interval | 25 s | normal | time between two Shazam requests |
+| Recognition interval | 25 s | normal | time between requests once a track is settled |
+| Quick check interval | 6 s | normal | time between requests while an answer is unsettled |
 | Recognise again quickly after a gap | on | normal | wake on the gap instead of waiting out the interval |
 | Fall back when a station matches nothing | on | normal | adverts and talk breaks clear the song and show the station |
 | Audio sent to Shazam | 12 s | advanced | signature window; 12 is the maximum Shazam accepts |
 | Answers that must agree | 2 | advanced | identical answers in a row before a track is reported |
 | Silence gate | −45 dBFS | advanced | quieter windows are skipped |
+| Position after which checks slow down | 45 s | advanced | a confirmed track past this offset is checked at the normal interval only |
 | Gap before the card falls back | 8 s | advanced | a quiet run this long means the record stopped; a track-to-track gap is 4–6 s |
 | Drop that counts as a gap | 15 dB | advanced | how far below the programme the level must fall; a groove gap sits 15–30 dB down |
 | Offset that counts as a track start | 30 s | advanced | after a gap, a match this near the beginning is reported after one answer |
@@ -111,6 +113,31 @@ exactly when it matters: during an advert or a talk break, Shazam has nothing to
 The cost is latency: the card clears on the first unmatched answer, so up to one
 interval after the break starts. Set *Unmatched answers before falling back* to 1 to
 react sooner, at the risk of clearing on a song Shazam merely missed.
+
+### How often it asks
+
+Two things keep a track change from taking two full intervals.
+
+**A change is not a vote.** When an answer names a different track and matched within
+the first 30 s of it, that is a track that just started, not a second opinion: it is
+reported at once instead of waiting for a second answer to agree. Two agreeing answers
+are still required for a *new* identification — at the start of a session, after an
+advert, or for a track joined in the middle.
+
+**The interval varies.** A request goes out every **12 s** while the answer is
+unsettled — the first answer of a track, an answer that matched nothing, or a match
+near the start of a track — and every **25 s** once the same answer has agreed twice
+and the match sits 45 s into the track.
+
+On Radio Freccia, which plays a five second jingle and one sentence between songs,
+there is nothing to detect: the first window that contains only the new song still
+appears 12 s after the change, and the next poll meets it. About 12–25 s instead of
+up to 50.
+
+The quick cadence has a floor. Shazam retries what it considers too soon, with answers
+of 26 to 52 s, which is why 12 s is the default rather than 6: below that a quick check
+can end up slower than the normal interval. If the verbose log shows those long
+answers, raise *Quick check interval* rather than lowering it.
 
 ### Logging
 

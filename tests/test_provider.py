@@ -524,6 +524,69 @@ async def test_the_talk_fallback_can_be_switched_off() -> None:
     await provider.cancel(session_id)
 
 
+def test_an_unsettled_answer_is_checked_again_quickly() -> None:
+    """Quick polls while a track is new or unresolved, normal once it is settled."""
+    provider = _provider()
+    result = Recognition(title="Zick Zack", artist="Rammstein", offset_seconds=5.0)
+    state = SimpleNamespace(
+        reported=result.identity,
+        recent=deque([result.identity], maxlen=2),
+        fast_interval=6.0,
+        settled_offset=45.0,
+        interval=25.0,
+        misses=0,
+        talk_after_misses=2,
+    )
+
+    assert provider._interval_for(state, result) == 6.0
+    state.recent.append(result.identity)
+    assert provider._interval_for(state, result) == 6.0
+
+    deep = Recognition(title="Zick Zack", artist="Rammstein", offset_seconds=120.0)
+    assert provider._interval_for(state, deep) == 25.0
+
+    other = Recognition(title="Zeit", artist="Rammstein", offset_seconds=200.0)
+    assert provider._interval_for(state, other) == 6.0
+
+    assert provider._interval_for(state, None) == 6.0
+    state.misses = 2
+    assert provider._interval_for(state, None) == 25.0
+
+
+def test_a_new_track_at_its_start_is_reported_at_once() -> None:
+    """A different title that matched near its beginning is a change, not a vote."""
+    provider = _provider()
+    state = SimpleNamespace(
+        relock_single=False,
+        reported=("old title", "old artist"),
+        recent=deque([("old title", "old artist")], maxlen=2),
+        fast_path=False,
+        fast_relock=True,
+        fast_relock_offset=30.0,
+    )
+
+    result = Recognition(title="New", artist="Band", offset_seconds=8.0)
+
+    assert provider._accept(state, result) is True
+
+
+def test_a_new_track_mid_way_needs_the_usual_agreement() -> None:
+    """A match deep inside a different track could be a false positive, so it waits."""
+    provider = _provider()
+    state = SimpleNamespace(
+        relock_single=False,
+        reported=("old title", "old artist"),
+        recent=deque([("old title", "old artist")], maxlen=2),
+        fast_path=False,
+        fast_relock=True,
+        fast_relock_offset=30.0,
+    )
+
+    result = Recognition(title="New", artist="Band", offset_seconds=120.0)
+
+    assert provider._accept(state, result) is False
+
+
 def test_one_answer_restores_the_song_after_a_talk_break() -> None:
     """Coming back from an advert, the station is clearly playing a song."""
     provider = _provider()

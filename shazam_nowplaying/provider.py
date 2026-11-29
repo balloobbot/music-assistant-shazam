@@ -25,12 +25,14 @@ from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
 
 from .constants import (
     CONF_CONSENSUS,
+    CONF_FAST_INTERVAL,
     CONF_FAST_RELOCK,
     CONF_FAST_RELOCK_OFFSET,
     CONF_GAP_DROP,
     CONF_GAP_RESET,
     CONF_INTERVAL,
     CONF_RADIO,
+    CONF_SETTLED_OFFSET,
     CONF_SHOW_POSITION,
     CONF_SILENCE,
     CONF_SOURCE_LABEL,
@@ -38,12 +40,14 @@ from .constants import (
     CONF_TALK_MISSES,
     CONF_WINDOW,
     DEFAULT_CONSENSUS,
+    DEFAULT_FAST_INTERVAL,
     DEFAULT_FAST_RELOCK,
     DEFAULT_FAST_RELOCK_OFFSET,
     DEFAULT_GAP_DROP_DB,
     DEFAULT_GAP_RESET_SECONDS,
     DEFAULT_INTERVAL,
     DEFAULT_RADIO,
+    DEFAULT_SETTLED_OFFSET,
     DEFAULT_SHOW_POSITION,
     DEFAULT_SILENCE_DBFS,
     DEFAULT_SOURCE_LABEL,
@@ -51,18 +55,22 @@ from .constants import (
     DEFAULT_TALK_MISSES,
     DEFAULT_WINDOW,
     MAX_CONSENSUS,
+    MAX_FAST_INTERVAL,
     MAX_FAST_RELOCK_OFFSET,
     MAX_GAP_DROP_DB,
     MAX_GAP_RESET_SECONDS,
     MAX_INTERVAL,
+    MAX_SETTLED_OFFSET,
     MAX_SILENCE_DBFS,
     MAX_TALK_MISSES,
     MAX_WINDOW,
     MIN_CONSENSUS,
+    MIN_FAST_INTERVAL,
     MIN_FAST_RELOCK_OFFSET,
     MIN_GAP_DROP_DB,
     MIN_GAP_RESET_SECONDS,
     MIN_INTERVAL,
+    MIN_SETTLED_OFFSET,
     MIN_SILENCE_DBFS,
     MIN_TALK_MISSES,
     MIN_WINDOW,
@@ -106,6 +114,8 @@ class _SessionState:
     gap_at: float | None = None
     fast_path: bool = False
     # Radio only: a station that matches nothing is in an advert or a talk break.
+    fast_interval: float = 6.0
+    settled_offset: float = 45.0
     radio: bool = False
     talk_fallback: bool = False
     talk_after_misses: int = 2
@@ -179,6 +189,21 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 type=ConfigEntryType.BOOLEAN,
                 default_value=DEFAULT_TALK_FALLBACK,
                 required=False,
+            ),
+            ConfigEntry(
+                key=CONF_FAST_INTERVAL,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_FAST_INTERVAL,
+                range=(MIN_FAST_INTERVAL, MAX_FAST_INTERVAL),
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_SETTLED_OFFSET,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_SETTLED_OFFSET,
+                range=(MIN_SETTLED_OFFSET, MAX_SETTLED_OFFSET),
+                required=False,
+                advanced=True,
             ),
             ConfigEntry(
                 key=CONF_WINDOW,
@@ -278,6 +303,11 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         interval = float(self.get_config_value(CONF_INTERVAL, DEFAULT_INTERVAL) or DEFAULT_INTERVAL)
         gap_drop = float(self.get_config_value(CONF_GAP_DROP, DEFAULT_GAP_DROP_DB))
         reset_gap = float(self.get_config_value(CONF_GAP_RESET, DEFAULT_GAP_RESET_SECONDS))
+        fast_interval = min(
+            float(self.get_config_value(CONF_FAST_INTERVAL, DEFAULT_FAST_INTERVAL)),
+            interval,
+        )
+        settled_offset = float(self.get_config_value(CONF_SETTLED_OFFSET, DEFAULT_SETTLED_OFFSET))
         fast_offset = float(
             self.get_config_value(CONF_FAST_RELOCK_OFFSET, DEFAULT_FAST_RELOCK_OFFSET)
         )
@@ -309,6 +339,8 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             ),
             fast_relock=bool(self.get_config_value(CONF_FAST_RELOCK, DEFAULT_FAST_RELOCK)),
             fast_relock_offset=fast_offset,
+            fast_interval=fast_interval,
+            settled_offset=settled_offset,
             radio=streamdetails.media_type == MediaType.RADIO,
             talk_fallback=bool(self.get_config_value(CONF_TALK_FALLBACK, DEFAULT_TALK_FALLBACK)),
             talk_after_misses=int(
@@ -489,8 +521,8 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 level,
             )
             asked, result = await self._ask(state, sample)
-            next_due = time.monotonic() + state.interval
             if not asked:
+                next_due = time.monotonic() + state.interval
                 continue
             if result is None:
                 state.fast_path = False
@@ -499,10 +531,11 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                     "No Shazam match in the last %.0fs of %s", state.window, session_id
                 )
                 self._fall_back_on_misses(session_id, state)
-                continue
-            state.misses = 0
-            if self._accept(state, result):
-                self._report(session_id, state, result)
+            else:
+                state.misses = 0
+                if self._accept(state, result):
+                    self._report(session_id, state, result)
+            next_due = time.monotonic() + self._interval_for(state, result)
 
     @staticmethod
     async def _sleep_until(state: _SessionState, next_due: float) -> None:
@@ -562,6 +595,32 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         )
         return state.generation == generation, result
 
+    def _interval_for(self, state: _SessionState, result: Recognition | None) -> float:
+        """
+        Return how long to wait before asking again.
+
+        An unsettled answer — the first answer of a track, a miss waiting to be
+        confirmed, or a match near the start of a track — is checked again
+        quickly. Once the same track has agreed twice and the match sits past the
+        intro, the normal interval is enough: a song in the middle is not about
+        to change.
+        """
+        quick = min(state.fast_interval, state.interval)
+        if result is None:
+            # One more quick answer decides whether this is an advert or a gap
+            # in Shazam's knowledge; after that, wait out the normal interval.
+            if state.misses < state.talk_after_misses:
+                return quick
+            return state.interval
+        if state.reported is None or result.identity != state.reported:
+            return quick
+        if len(state.recent) < state.recent.maxlen:
+            return quick
+        offset = result.offset_seconds
+        if offset is None or offset < state.settled_offset:
+            return quick
+        return state.interval
+
     def _fall_back_on_misses(self, session_id: str, state: _SessionState) -> None:
         """
         Show the station again when nothing in the audio matches.
@@ -592,6 +651,24 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             # A station that just came back from an advert is playing a song.
             state.relock_single = False
             state.recent.append(result.identity)
+            return True
+        if (
+            state.reported is not None
+            and result.identity != state.reported
+            and result.offset_seconds is not None
+            and result.offset_seconds <= state.fast_relock_offset
+        ):
+            # A different track that just started is not a vote to agree on,
+            # it is a change: a station that segues songs never leaves a gap
+            # for the cadence to react to.
+            state.recent.clear()
+            state.recent.append(result.identity)
+            self.logger.debug(
+                "New track at %.0fs into it: %s - %s",
+                result.offset_seconds,
+                result.artist,
+                result.title,
+            )
             return True
         if state.fast_path:
             state.fast_path = False

@@ -9,6 +9,13 @@
 - **Fast re-lock.** After a gap, one answer is enough when it matches within 30 s of a
   track's start, so the next record appears in about 15 s instead of up to 50. A needle
   dropped mid-track still needs the usual two agreeing answers.
+- **Adaptive polling.** The interval is no longer fixed: 12 s while the answer is
+  unsettled (a new track, a miss, or a match near the start), 25 s once the same answer
+  has agreed twice and the match is 45 s into the track.
+- **A change is not a vote.** When an answer names a different track and matched
+  within its first 30 s, it is reported immediately instead of waiting for a second
+  agreeing answer. On a station that segues songs with a jingle instead of silence,
+  a change now lands in about 12–25 s rather than up to 50.
 - **Radio talk and adverts.** When two answers in a row match nothing, the card returns
   to the station name; the next match restores the song after a single answer.
 - New settings: *Gap before the card falls back* (8 s), *Drop that counts as a gap*

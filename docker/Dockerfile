@@ -14,3 +14,13 @@ RUN /app/venv/bin/uv pip install --python /app/venv/bin/python --no-cache \
 
 COPY shazam_nowplaying \
      /app/venv/lib/python3.14/site-packages/music_assistant/providers/shazam_nowplaying
+
+# A provider copied in by hand is loaded as built-in, and the server reads
+# strings.json only for community providers; merge the texts into its own English
+# bundle so the settings page shows labels and descriptions instead of keys.
+COPY docker/merge_strings.py /tmp/merge_strings.py
+RUN /app/venv/bin/python /tmp/merge_strings.py \
+        /app/venv/lib/python3.14/site-packages/music_assistant/providers/shazam_nowplaying \
+        /app/venv/lib/python3.14/site-packages/music_assistant/translations/en.json \
+        shazam_nowplaying \
+    && rm /tmp/merge_strings.py

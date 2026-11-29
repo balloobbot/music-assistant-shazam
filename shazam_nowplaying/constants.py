@@ -12,6 +12,8 @@ CONF_CONSENSUS: Final[str] = "consensus"
 CONF_SHOW_POSITION: Final[str] = "show_position"
 CONF_RADIO: Final[str] = "radio"
 CONF_SOURCE_LABEL: Final[str] = "source_label"
+CONF_FAST_INTERVAL: Final[str] = "fast_interval"
+CONF_SETTLED_OFFSET: Final[str] = "settled_offset"
 CONF_GAP_RESET: Final[str] = "gap_reset_seconds"
 CONF_GAP_DROP: Final[str] = "gap_drop_db"
 CONF_FAST_RELOCK: Final[str] = "fast_relock"
@@ -74,6 +76,19 @@ DEFAULT_FAST_RELOCK: Final[bool] = True
 DEFAULT_FAST_RELOCK_OFFSET: Final[int] = 30
 MIN_FAST_RELOCK_OFFSET: Final[int] = 5
 MAX_FAST_RELOCK_OFFSET: Final[int] = 120
+
+# While an answer is not settled — the first answer of a new track, a miss, or
+# the start of a track — ask again sooner, so a change is confirmed in one quick
+# poll instead of waiting out the full interval.
+DEFAULT_FAST_INTERVAL: Final[int] = 12
+MIN_FAST_INTERVAL: Final[int] = 5
+MAX_FAST_INTERVAL: Final[int] = 60
+
+# Once a track is confirmed and this far in, it is unlikely to change in the
+# next few seconds, so the normal interval is enough.
+DEFAULT_SETTLED_OFFSET: Final[int] = 45
+MIN_SETTLED_OFFSET: Final[int] = 10
+MAX_SETTLED_OFFSET: Final[int] = 300
 
 # A radio station that matches nothing is playing an advert, a talk break or
 # music Shazam does not know. The previous title is wrong in every case, so the

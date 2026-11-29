@@ -18,7 +18,15 @@
     },
     "interval": {
       "label": "Recognition interval",
-      "description": "Seconds between two Shazam requests while a source plays. Shorter reacts sooner, but Shazam throttles bursts: a second request right after another can take a minute to answer, so 25 seconds is a sensible floor."
+      "description": "Seconds between requests once a track is settled: the same answer has agreed twice and the match sits past the intro. Shorter reacts sooner, but Shazam throttles bursts, so 25 seconds is a sensible floor."
+    },
+    "fast_interval": {
+      "label": "Quick check interval",
+      "description": "Seconds between requests while the answer is not settled: the first answer of a track, an answer that matched nothing, or a match near the start of a track. Shazam retries a request it considers too soon (answers of 26 to 52 seconds), so 12 is about as quick as is safe; below that the quick check can end up slower than the normal interval."
+    },
+    "settled_offset": {
+      "label": "Position after which checks slow down",
+      "description": "Seconds into the recognised track after which the normal interval is used. In the middle of a song nothing is about to change, so there is no reason to ask as often. Raise it to keep checking quickly for longer."
     },
     "fast_relock": {
       "label": "Recognise again quickly after a gap",
