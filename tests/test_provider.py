@@ -573,6 +573,32 @@ def test_speech_detection_follows_the_source_scope() -> None:
     assert provider._speech_wanted(radio) is False
 
 
+async def test_speech_detection_is_skipped_when_memory_is_short(monkeypatch: Any) -> None:
+    """A host without room for the model keeps recognising, just without CLAP."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    monkeypatch.setattr("shazam_nowplaying.provider.available_memory_mb", lambda: 200)
+    session_id = "low-mem"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    assert provider._state[session_id].speech is None
+    await provider.cancel(session_id)
+
+
+async def test_speech_detection_starts_when_memory_is_plenty(monkeypatch: Any) -> None:
+    """With room to spare the gate is created as usual."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    monkeypatch.setattr("shazam_nowplaying.provider.available_memory_mb", lambda: 8000)
+    session_id = "plenty"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    assert provider._state[session_id].speech is not None
+    await provider.cancel(session_id)
+
+
 def test_an_unsettled_answer_is_checked_again_quickly() -> None:
     """Quick polls while a track is new or unresolved, normal once it is settled."""
     provider = _provider()

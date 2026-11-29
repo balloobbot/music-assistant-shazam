@@ -12,6 +12,7 @@ from shazam_nowplaying.speech import (
     SAMPLE_RATE,
     SpeechGate,
     SpeechTracker,
+    available_memory_mb,
     enter_seconds_for,
     is_speech,
     to_mono_48k,
@@ -33,6 +34,13 @@ def test_a_live_input_needs_a_longer_run() -> None:
     assert enter_seconds_for(is_radio=True) == DEFAULT_ENTER_SECONDS
     assert enter_seconds_for(is_radio=False) == LIVE_ENTER_SECONDS
     assert LIVE_ENTER_SECONDS > DEFAULT_ENTER_SECONDS
+
+
+def test_available_memory_is_reported_in_megabytes() -> None:
+    """The check reads the cgroup or the host, whichever is smaller."""
+    value = available_memory_mb()
+
+    assert value is None or value > 0
 
 
 def test_the_bias_keeps_a_music_bed_on_the_speech_side() -> None:

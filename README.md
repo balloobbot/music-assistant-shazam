@@ -147,6 +147,34 @@ On vinyl the same gate calls music with margins around −0.2 but wobbles for 2�
 track boundaries, so a live input needs **8 s** of speech before the card reacts
 (radio needs 3 s), and the feature is off for turntables by default.
 
+### Performance
+
+Measured on the four-core i5-7500T that runs this instance, with the model warm:
+
+| | Cost |
+| :-- | :-- |
+| One window (2 s of audio) | **0.19 s** median, 0.30 s p90 |
+| Per stream | about **10% of one core** — one inference every 2 s |
+| Model in memory | **903 MB** peak (torch + CLAP), loaded once |
+| One stream classifying | 997 MB |
+| Three streams classifying together | **1099 MB** — about 100 MB for the extra two |
+| Whole server, one radio session | ~2.2 GB of its 4 GB limit |
+
+**Memory does not scale with the number of streams.** The model is loaded once per
+provider and shared, and each session only holds a three-second buffer (well under a
+megabyte), so two or three stations add CPU, not gigabytes. Music Assistant itself is
+the rest of the figure — roughly 0.8 GB before the model is loaded.
+
+Before the model is loaded, the provider checks how much memory it may still use — the
+container's cgroup limit and the host's available memory, whichever is smaller. Below
+about **1.2 GB** it logs a warning and leaves speech detection off for that session, so
+recognition keeps working instead of the server risking an out-of-memory kill.
+
+Three concurrent radio streams were observed running with no auto-disable and no
+dropped windows. If a host cannot keep up — a median window above 2 s — speech detection
+switches itself off for that session and logs why, which is the signal to lower the
+number of analysed sources rather than wait.
+
 ### Stations that announce their own titles
 
 The provider only works on stations that send nothing. Music Assistant treats any stream

@@ -5,6 +5,10 @@
 - Say plainly, in the radio setting and the README, that a station which announces any
   title is left alone — including one that repeats its own name, where Music Assistant
   shows that name instead of a recognised track. No behaviour change.
+- Document the measured cost: 0.19 s per window, ~10% of a core per stream, 903 MB
+  for the model and about 100 MB more for three streams at once.
+- Warn and skip speech detection for a session when less than about 1.2 GB of memory is
+  free, instead of risking an out-of-memory kill on a busy host.
 
 ## 0.3.0 — 2026-11-29
 

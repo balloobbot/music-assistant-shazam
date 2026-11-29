@@ -84,7 +84,14 @@ from .constants import (
 )
 from .recognizer import PcmRing, Recognition, downconvert_to_s16, identify, pcm_rms_dbfs
 from .segmenter import GapDetector, SegmentEvent, SegmentEventKind
-from .speech import ClapClassifier, SpeechGate, SpeechTracker, enter_seconds_for
+from .speech import (
+    REQUIRED_MEMORY_MB,
+    ClapClassifier,
+    SpeechGate,
+    SpeechTracker,
+    available_memory_mb,
+    enter_seconds_for,
+)
 
 if TYPE_CHECKING:
     from music_assistant_models.config_entries import ProviderConfig
@@ -365,7 +372,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 state.sample_width,
             )
         state.recent = deque(state.recent, maxlen=max(1, consensus))
-        wanted = self._speech_wanted(state.streamdetails)
+        wanted = self._speech_wanted(state.streamdetails) and self._has_memory_for_speech(
+            "settings"
+        )
         if wanted and state.speech is None and not state.speech_disabled:
             state.speech = self._make_gate(state)
             state.speech_timings.clear()
@@ -460,7 +469,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             ),
             recent=deque(maxlen=max(1, consensus)),
         )
-        if self._speech_wanted(streamdetails):
+        if self._speech_wanted(streamdetails) and self._has_memory_for_speech(session_id):
             state.speech = self._make_gate(state)
             self.logger.debug("Speech detection is on for %s", session_id)
         self._state[session_id] = state
@@ -747,6 +756,27 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         if offset is None or offset < state.settled_offset:
             return quick
         return state.interval
+
+    def _has_memory_for_speech(self, session_id: str) -> bool:
+        """
+        Return whether there is room to load the model, warning when there is not.
+
+        Only the first load costs memory; once the model is in use, another
+        session adds a buffer under a megabyte and needs no check.
+        """
+        if self._classifier is not None and self._classifier.loaded:
+            return True
+        free = available_memory_mb()
+        if free is None or free >= REQUIRED_MEMORY_MB:
+            return True
+        self.logger.warning(
+            "Not enabling speech detection for %s: %d MB free, about %d MB needed. "
+            "Recognition continues without it.",
+            session_id,
+            free,
+            REQUIRED_MEMORY_MB,
+        )
+        return False
 
     def _speech_wanted(self, streamdetails: StreamDetails) -> bool:
         """Return whether CLAP should listen to this source."""

@@ -16,6 +16,7 @@ buffer to a worker and drops a window when the worker is still busy.
 from __future__ import annotations
 
 import os
+import pathlib
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -41,6 +42,9 @@ DEFAULT_ENTER_SECONDS: Final[float] = 3.0
 DEFAULT_SPEECH_BIAS: Final[float] = 0.10
 LIVE_ENTER_SECONDS: Final[float] = 8.0
 DEFAULT_EXIT_SECONDS: Final[float] = 4.0
+# The model needs roughly this much free memory the first time it loads. Below
+# it, enabling speech detection risks taking the whole server down with it.
+REQUIRED_MEMORY_MB: Final[int] = 1200
 # One second of slack in the ring, so a window can always be filled.
 _RING_SLACK_SECONDS: Final[float] = 1.0
 
@@ -212,6 +216,32 @@ class ClapClassifier:
         speech = float(scores[len(MUSIC_PROMPTS) :].mean())
         margin = speech - music
         return Verdict(kind="speech" if is_speech(margin, bias) else "music", margin=margin)
+
+
+def available_memory_mb() -> int | None:
+    """
+    Return how much memory this process may still use, in MB.
+
+    Both limits matter inside a container: the cgroup's, and the host's, so the
+    smaller one wins. None means neither could be read.
+    """
+    headroom: int | None = None
+    try:
+        limit = pathlib.Path("/sys/fs/cgroup/memory.max").read_text().strip()
+        if limit != "max":
+            used = int(pathlib.Path("/sys/fs/cgroup/memory.current").read_text().strip())
+            headroom = (int(limit) - used) // 1_000_000
+    except OSError, ValueError:
+        pass
+    try:
+        for line in pathlib.Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                host = int(line.split()[1]) // 1024
+                headroom = host if headroom is None else min(headroom, host)
+                break
+    except OSError, ValueError, IndexError:
+        pass
+    return headroom
 
 
 def enter_seconds_for(is_radio: bool) -> float:
