@@ -34,7 +34,7 @@ def _silence(seconds: float) -> bytes:
 def _feed(detector: GapDetector, pcm: bytes) -> list[SegmentEventKind]:
     """Feed audio in blocks, as the provider receives it, and collect the kinds."""
     step = int(SAMPLE_RATE * BLOCK_SECONDS) * CHANNELS * 2
-    events = []
+    events: list[SegmentEventKind] = []
     for start in range(0, len(pcm), step):
         events.extend(event.kind for event in detector.feed(pcm[start : start + step]))
     return events

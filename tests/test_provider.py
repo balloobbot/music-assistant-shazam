@@ -557,7 +557,7 @@ def test_an_unsettled_answer_is_checked_again_quickly() -> None:
     """Quick polls while a track is new or unresolved, normal once it is settled."""
     provider = _provider()
     result = Recognition(title="Zick Zack", artist="Rammstein", offset_seconds=5.0)
-    state = SimpleNamespace(
+    state: Any = SimpleNamespace(
         reported=result.identity,
         recent=deque([result.identity], maxlen=2),
         fast_interval=6.0,
@@ -585,7 +585,7 @@ def test_an_unsettled_answer_is_checked_again_quickly() -> None:
 def test_a_new_track_at_its_start_is_reported_at_once() -> None:
     """A different title that matched near its beginning is a change, not a vote."""
     provider = _provider()
-    state = SimpleNamespace(
+    state: Any = SimpleNamespace(
         relock_single=False,
         reported=("old title", "old artist"),
         recent=deque([("old title", "old artist")], maxlen=2),
@@ -602,7 +602,7 @@ def test_a_new_track_at_its_start_is_reported_at_once() -> None:
 def test_a_new_track_mid_way_needs_the_usual_agreement() -> None:
     """A match deep inside a different track could be a false positive, so it waits."""
     provider = _provider()
-    state = SimpleNamespace(
+    state: Any = SimpleNamespace(
         relock_single=False,
         reported=("old title", "old artist"),
         recent=deque([("old title", "old artist")], maxlen=2),
@@ -619,7 +619,7 @@ def test_a_new_track_mid_way_needs_the_usual_agreement() -> None:
 def test_one_answer_restores_the_song_after_a_talk_break() -> None:
     """Coming back from an advert, the station is clearly playing a song."""
     provider = _provider()
-    state = SimpleNamespace(
+    state: Any = SimpleNamespace(
         relock_single=True,
         recent=deque(maxlen=2),
         fast_path=False,

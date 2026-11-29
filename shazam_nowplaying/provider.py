@@ -689,7 +689,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             return state.interval
         if state.reported is None or result.identity != state.reported:
             return quick
-        if len(state.recent) < state.recent.maxlen:
+        if len(state.recent) < (state.recent.maxlen or 1):
             return quick
         offset = result.offset_seconds
         if offset is None or offset < state.settled_offset:

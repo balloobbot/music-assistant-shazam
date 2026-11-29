@@ -15,9 +15,10 @@ from __future__ import annotations
 import json
 import pathlib
 import sys
+from typing import Any
 
 
-def flatten(node: dict, prefix: str, out: dict) -> dict:
+def flatten(node: dict[str, Any], prefix: str, out: dict[str, Any]) -> dict[str, Any]:
     """Flatten a nested strings file into dotted keys."""
     for key, value in node.items():
         path = f"{prefix}.{key}" if prefix else key
