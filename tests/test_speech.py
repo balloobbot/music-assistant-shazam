@@ -7,9 +7,13 @@ import struct
 import numpy as np
 
 from shazam_nowplaying.speech import (
+    DEFAULT_ENTER_SECONDS,
+    LIVE_ENTER_SECONDS,
     SAMPLE_RATE,
     SpeechGate,
     SpeechTracker,
+    enter_seconds_for,
+    is_speech,
     to_mono_48k,
 )
 
@@ -22,6 +26,20 @@ def _stereo_s16(
     """Return interleaved stereo 16-bit PCM with different levels per channel."""
     frames = int(sample_rate * seconds)
     return struct.pack("<hh", left, right) * frames
+
+
+def test_a_live_input_needs_a_longer_run() -> None:
+    """Vinyl wobbles at track boundaries, so a line-in must talk for longer."""
+    assert enter_seconds_for(is_radio=True) == DEFAULT_ENTER_SECONDS
+    assert enter_seconds_for(is_radio=False) == LIVE_ENTER_SECONDS
+    assert LIVE_ENTER_SECONDS > DEFAULT_ENTER_SECONDS
+
+
+def test_the_bias_keeps_a_music_bed_on_the_speech_side() -> None:
+    """A weak music win still counts as speech; a clear one does not."""
+    assert is_speech(0.05) is True
+    assert is_speech(-0.05) is True
+    assert is_speech(-0.20) is False
 
 
 def test_speech_starts_after_three_seconds() -> None:

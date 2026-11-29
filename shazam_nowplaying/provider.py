@@ -84,7 +84,7 @@ from .constants import (
 )
 from .recognizer import PcmRing, Recognition, downconvert_to_s16, identify, pcm_rms_dbfs
 from .segmenter import GapDetector, SegmentEvent, SegmentEventKind
-from .speech import ClapClassifier, SpeechGate
+from .speech import ClapClassifier, SpeechGate, SpeechTracker, enter_seconds_for
 
 if TYPE_CHECKING:
     from music_assistant_models.config_entries import ProviderConfig
@@ -763,11 +763,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
     @staticmethod
     def _make_gate(state: _SessionState) -> SpeechGate:
         """Build a session buffer for the audio format the source delivers."""
+        is_radio = state.streamdetails.media_type == MediaType.RADIO
         return SpeechGate(
             state.sample_rate,
             state.channels,
             state.sample_width,
             float_samples=state.float_samples,
+            tracker=SpeechTracker(enter_seconds=enter_seconds_for(is_radio)),
         )
 
     async def _speech_classifier(self) -> ClapClassifier:

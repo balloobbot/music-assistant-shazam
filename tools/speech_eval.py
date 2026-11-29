@@ -26,7 +26,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "shazam_nowplaying"))
 
 import numpy as np
-from speech import SAMPLE_RATE, ClapClassifier
+from speech import DEFAULT_SPEECH_BIAS, SAMPLE_RATE, ClapClassifier
 
 BYTES_PER_SECOND = SAMPLE_RATE * 2
 # A title shorter than this is a link or an advert, not a song.
@@ -85,6 +85,63 @@ def label_at(labels: list[tuple[float, str]], at: float) -> str | None:
     return "music"
 
 
+def _timeline(verdicts: list[tuple[float, str, float]], step: float) -> None:
+    """Print the verdicts as runs, which is all an unlabelled file can show."""
+    print("\ntimeline:")
+    run_kind, run_start, run_count, margins = None, 0.0, 0, []
+    for at, kind, margin in [*verdicts, (None, "", 0.0)]:
+        if kind != run_kind:
+            if run_kind is not None:
+                print(
+                    f"  {run_start:8.1f}s  {run_kind:6} {run_count * step:5.0f}s"
+                    f"  margin {sum(margins) / len(margins):+.2f}"
+                )
+            run_kind, run_start, run_count, margins = kind, at, 0, []
+        if kind:
+            run_count += 1
+            margins.append(margin)
+
+
+def _dump(path: str, verdicts: list[tuple[float, str, float]]) -> None:
+    """Write the verdicts so a bias can be swept without running the model again."""
+    lines = [
+        json.dumps({"at": at, "kind": kind, "margin": margin}) + "\n"
+        for at, kind, margin in verdicts
+    ]
+    pathlib.Path(path).write_text("".join(lines), encoding="utf-8")
+
+
+def _score(labels: list[tuple[float, str]], verdicts: list[tuple[float, str, float]]) -> list[str]:
+    """Compare the window verdicts with the labels and describe the result."""
+    scored = [(at, kind) for at, kind, _ in verdicts if label_at(labels, at) is not None]
+    if not scored:
+        return ["", "no labelled windows"]
+    truth = [label_at(labels, at) for at, _ in scored]
+    speech_windows = [t for t in truth if t == "speech"]
+    missed = [
+        at
+        for (at, kind), want in zip(scored, truth, strict=False)
+        if want == "speech" and kind != "speech"
+    ]
+    false_alarm = [
+        at
+        for (at, kind), want in zip(scored, truth, strict=False)
+        if want == "music" and kind == "speech"
+    ]
+    recall = 1 - len(missed) / len(speech_windows) if speech_windows else float("nan")
+    music_windows = len(truth) - len(speech_windows)
+    false_rate = len(false_alarm) / music_windows if music_windows else float("nan")
+    lines = [
+        f"\nwindows: {len(scored)}  (speech {len(speech_windows)}, music {music_windows})",
+        f"talk recall: {recall:.1%}   music called speech: {false_rate:.1%}",
+    ]
+    if false_alarm:
+        lines.append("false alarms at: " + ", ".join(f"{at:.0f}s" for at in false_alarm[:12]))
+    if missed:
+        lines.append("missed talk at: " + ", ".join(f"{at:.0f}s" for at in missed[:12]))
+    return lines
+
+
 def main() -> int:
     """Classify windows and report agreement and the timeline."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -94,6 +151,8 @@ def main() -> int:
     parser.add_argument("--duration", type=float, default=0.0)
     parser.add_argument("--window", type=float, default=2.0)
     parser.add_argument("--step", type=float, default=2.0)
+    parser.add_argument("--bias", type=float, default=DEFAULT_SPEECH_BIAS, help="speech bias")
+    parser.add_argument("--dump", help="write verdicts as jsonl for a bias sweep")
     args = parser.parse_args()
 
     audio = decode(args.file, args.offset, args.duration)
@@ -106,23 +165,13 @@ def main() -> int:
     stride = max(1, int(SAMPLE_RATE * args.step))
     verdicts: list[tuple[float, str, float]] = []
     for start in range(0, len(audio) - size + 1, stride):
-        verdict = classifier.classify(audio[start : start + size])
+        verdict = classifier.classify(audio[start : start + size], bias=args.bias)
         verdicts.append((args.offset + start / SAMPLE_RATE, verdict.kind, verdict.margin))
 
-    # Timeline: collapse consecutive verdicts.
-    print("\ntimeline:")
-    run_kind, run_start, run_count, margins = None, 0.0, 0, []
-    for at, kind, margin in [*verdicts, (None, "", 0.0)]:
-        if kind != run_kind:
-            if run_kind is not None:
-                print(
-                    f"  {run_start:8.1f}s  {run_kind:6} {run_count * args.step:5.0f}s"
-                    f"  margin {sum(margins) / len(margins):.2f}"
-                )
-            run_kind, run_start, run_count, margins = kind, at, 0, []
-        if kind:
-            run_count += 1
-            margins.append(margin)
+    if args.dump:
+        _dump(args.dump, verdicts)
+
+    _timeline(verdicts, args.step)
 
     if not labels:
         print("\nno labels given: timeline only")

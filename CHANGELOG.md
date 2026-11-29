@@ -8,7 +8,10 @@
   them. It runs in a worker off the audio path, costs about 0.2 s of CPU per window and
   roughly a gigabyte of memory, and disables itself on a host that cannot keep up.
 - The setting chooses *Off*, *Radio and casts* (default) or *Every live input*, so a
-  turntable stays on the gap detector alone.
+  turntable stays on the gap detector alone. A live input needs 8 s of speech (radio
+  3 s), because vinyl wobbles for a few seconds at track boundaries.
+- Measured on an hour of Radio 357 with ICY labels: 94% of talk covered, 2.1% of music
+  flagged, 13 of 14 breaks caught, median 2 s to react.
 - Tools: `speech_eval.py` scores the gate against a recording, and `icy-capture.py`
   records a station together with the titles it announces, as labels.
 

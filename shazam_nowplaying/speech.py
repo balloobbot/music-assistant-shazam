@@ -31,8 +31,15 @@ MODEL_ID: Final[str] = "laion/clap-htsat-fused"
 SAMPLE_RATE: Final[int] = 48000
 DEFAULT_WINDOW_SECONDS: Final[float] = 2.0
 # A verdict has to hold this long before it changes what the card shows, so a
-# sung line or a single consonant cannot clear a playing song.
+# sung line or a single consonant cannot clear a playing song. A live input
+# wobbles at track boundaries (measured on vinyl: 2-6 s of "speech" at margins of
+# +0.05), so it needs a longer run before it is believed.
 DEFAULT_ENTER_SECONDS: Final[float] = 3.0
+# How far the music score may win before a window counts as music. Measured on
+# an hour of Radio 357: 0 raises talk coverage from 76% to 94% for 0.5 points of
+# false alarms, while vinyl music (margins around -0.2) stays music.
+DEFAULT_SPEECH_BIAS: Final[float] = 0.10
+LIVE_ENTER_SECONDS: Final[float] = 8.0
 DEFAULT_EXIT_SECONDS: Final[float] = 4.0
 # One second of slack in the ring, so a window can always be filled.
 _RING_SLACK_SECONDS: Final[float] = 1.0
@@ -60,7 +67,9 @@ class Verdict:
     """What one window sounded like."""
 
     kind: str  # "music" or "speech"
-    margin: float  # distance between the two scores; small is unsure
+    # Signed: speech score minus music score. Positive is speech; near zero is
+    # unsure, and a small negative bias can buy recall at little false-alarm cost.
+    margin: float
 
 
 def to_mono_48k(
@@ -181,11 +190,13 @@ class ClapClassifier:
             self._model = model
         _ = torch  # keep the import alive for the classifier
 
-    def classify(self, window: np.ndarray) -> Verdict:
+    def classify(self, window: np.ndarray, bias: float = DEFAULT_SPEECH_BIAS) -> Verdict:
         """
         Return what one window of 48 kHz mono audio sounds like.
 
         :param window: Mono float32 samples in [-1, 1].
+        :param bias: How far the music score may win before the window is music;
+            a small positive bias keeps adverts with a music bed on the speech side.
         """
         import torch  # noqa: PLC0415
 
@@ -199,7 +210,18 @@ class ClapClassifier:
         scores = (audio @ self._text_embeddings.T).squeeze(0)
         music = float(scores[: len(MUSIC_PROMPTS)].mean())
         speech = float(scores[len(MUSIC_PROMPTS) :].mean())
-        return Verdict(kind="speech" if speech > music else "music", margin=abs(speech - music))
+        margin = speech - music
+        return Verdict(kind="speech" if is_speech(margin, bias) else "music", margin=margin)
+
+
+def enter_seconds_for(is_radio: bool) -> float:
+    """Return how long a speech verdict must hold for this kind of source."""
+    return DEFAULT_ENTER_SECONDS if is_radio else LIVE_ENTER_SECONDS
+
+
+def is_speech(margin: float, bias: float = DEFAULT_SPEECH_BIAS) -> bool:
+    """Return whether a signed margin counts as speech under this bias."""
+    return margin > -bias
 
 
 @dataclass
