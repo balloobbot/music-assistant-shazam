@@ -24,32 +24,53 @@ from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
 
 from .constants import (
     CONF_CONSENSUS,
+    CONF_FAST_RELOCK,
+    CONF_FAST_RELOCK_OFFSET,
+    CONF_GAP_DROP,
+    CONF_GAP_RESET,
     CONF_INTERVAL,
     CONF_RADIO,
     CONF_SHOW_POSITION,
     CONF_SILENCE,
     CONF_SOURCE_LABEL,
+    CONF_TALK_FALLBACK,
+    CONF_TALK_MISSES,
     CONF_WINDOW,
     DEFAULT_CONSENSUS,
+    DEFAULT_FAST_RELOCK,
+    DEFAULT_FAST_RELOCK_OFFSET,
+    DEFAULT_GAP_DROP_DB,
+    DEFAULT_GAP_RESET_SECONDS,
     DEFAULT_INTERVAL,
     DEFAULT_RADIO,
     DEFAULT_SHOW_POSITION,
     DEFAULT_SILENCE_DBFS,
     DEFAULT_SOURCE_LABEL,
+    DEFAULT_TALK_FALLBACK,
+    DEFAULT_TALK_MISSES,
     DEFAULT_WINDOW,
     MAX_CONSENSUS,
+    MAX_FAST_RELOCK_OFFSET,
+    MAX_GAP_DROP_DB,
+    MAX_GAP_RESET_SECONDS,
     MAX_INTERVAL,
     MAX_SILENCE_DBFS,
+    MAX_TALK_MISSES,
     MAX_WINDOW,
     MIN_CONSENSUS,
+    MIN_FAST_RELOCK_OFFSET,
+    MIN_GAP_DROP_DB,
+    MIN_GAP_RESET_SECONDS,
     MIN_INTERVAL,
     MIN_SILENCE_DBFS,
+    MIN_TALK_MISSES,
     MIN_WINDOW,
     REQUEST_TIMEOUT,
     RING_SLACK_SECONDS,
     SUPPORTED_BIT_DEPTHS,
 )
 from .recognizer import PcmRing, Recognition, downconvert_to_s16, identify, pcm_rms_dbfs
+from .segmenter import GapDetector, SegmentEvent, SegmentEventKind
 
 if TYPE_CHECKING:
     from music_assistant_models.media_items import AudioFormat
@@ -72,10 +93,27 @@ class _SessionState:
     label: str | None
     silence_dbfs: float
     show_position: bool
+    detector: GapDetector
+    fast_relock: bool
+    fast_relock_offset: float
     recent: deque[tuple[str, str]] = field(default_factory=lambda: deque(maxlen=1))
     reported: tuple[str, str] | None = None
     task: asyncio.Task[None] | None = None
+    # Bumped when a gap starts, so an answer about pre-gap audio is never shown.
+    generation: int = 0
+    # Audio position where the last gap ended, and whether to accept one answer.
+    gap_at: float | None = None
+    fast_path: bool = False
+    # Radio only: a station that matches nothing is in an advert or a talk break.
+    radio: bool = False
+    talk_fallback: bool = False
+    talk_after_misses: int = 2
+    misses: int = 0
+    relock_single: bool = False
+    request: asyncio.Task[Recognition | None] | None = None
     stopped: bool = False
+    # Set when a gap ends or the deadline moves, to wake the recognition loop.
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class ShazamNowPlayingProvider(AudioAnalysisProvider):
@@ -101,37 +139,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return the options of this provider instance."""
+        # Normal: what changes the behaviour a listener notices.
+        # Advanced: numbers that only need touching when a source misbehaves.
         return (
-            ConfigEntry(
-                key=CONF_INTERVAL,
-                type=ConfigEntryType.INTEGER,
-                default_value=DEFAULT_INTERVAL,
-                range=(MIN_INTERVAL, MAX_INTERVAL),
-                required=False,
-            ),
-            ConfigEntry(
-                key=CONF_WINDOW,
-                type=ConfigEntryType.INTEGER,
-                default_value=DEFAULT_WINDOW,
-                range=(MIN_WINDOW, MAX_WINDOW),
-                required=False,
-            ),
-            ConfigEntry(
-                key=CONF_SILENCE,
-                type=ConfigEntryType.INTEGER,
-                default_value=DEFAULT_SILENCE_DBFS,
-                range=(MIN_SILENCE_DBFS, MAX_SILENCE_DBFS),
-                required=False,
-                advanced=True,
-            ),
-            ConfigEntry(
-                key=CONF_CONSENSUS,
-                type=ConfigEntryType.INTEGER,
-                default_value=DEFAULT_CONSENSUS,
-                range=(MIN_CONSENSUS, MAX_CONSENSUS),
-                required=False,
-                advanced=True,
-            ),
             ConfigEntry(
                 key=CONF_SOURCE_LABEL,
                 type=ConfigEntryType.BOOLEAN,
@@ -148,6 +158,80 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 key=CONF_SHOW_POSITION,
                 type=ConfigEntryType.BOOLEAN,
                 default_value=DEFAULT_SHOW_POSITION,
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_INTERVAL,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_INTERVAL,
+                range=(MIN_INTERVAL, MAX_INTERVAL),
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_FAST_RELOCK,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_FAST_RELOCK,
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_TALK_FALLBACK,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_TALK_FALLBACK,
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_WINDOW,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_WINDOW,
+                range=(MIN_WINDOW, MAX_WINDOW),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_CONSENSUS,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_CONSENSUS,
+                range=(MIN_CONSENSUS, MAX_CONSENSUS),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_SILENCE,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_SILENCE_DBFS,
+                range=(MIN_SILENCE_DBFS, MAX_SILENCE_DBFS),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_GAP_RESET,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_GAP_RESET_SECONDS,
+                range=(MIN_GAP_RESET_SECONDS, MAX_GAP_RESET_SECONDS),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_GAP_DROP,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_GAP_DROP_DB,
+                range=(MIN_GAP_DROP_DB, MAX_GAP_DROP_DB),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_FAST_RELOCK_OFFSET,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_FAST_RELOCK_OFFSET,
+                range=(MIN_FAST_RELOCK_OFFSET, MAX_FAST_RELOCK_OFFSET),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_TALK_MISSES,
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_TALK_MISSES,
+                range=(MIN_TALK_MISSES, MAX_TALK_MISSES),
                 required=False,
                 advanced=True,
             ),
@@ -191,6 +275,11 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         is_float = "F32" in content_type or "FLOAT" in content_type
         consensus = int(self.get_config_value(CONF_CONSENSUS, DEFAULT_CONSENSUS) or 1)
         interval = float(self.get_config_value(CONF_INTERVAL, DEFAULT_INTERVAL) or DEFAULT_INTERVAL)
+        gap_drop = float(self.get_config_value(CONF_GAP_DROP, DEFAULT_GAP_DROP_DB))
+        reset_gap = float(self.get_config_value(CONF_GAP_RESET, DEFAULT_GAP_RESET_SECONDS))
+        fast_offset = float(
+            self.get_config_value(CONF_FAST_RELOCK_OFFSET, DEFAULT_FAST_RELOCK_OFFSET)
+        )
         state = _SessionState(
             ring=PcmRing.for_format(
                 audio_format.sample_rate,
@@ -209,6 +298,21 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 self.get_config_value(CONF_SILENCE, DEFAULT_SILENCE_DBFS) or DEFAULT_SILENCE_DBFS
             ),
             show_position=bool(self.get_config_value(CONF_SHOW_POSITION, DEFAULT_SHOW_POSITION)),
+            detector=GapDetector(
+                int(audio_format.sample_rate),
+                int(audio_format.channels),
+                sample_width,
+                float_samples=is_float,
+                drop_db=gap_drop,
+                long_gap_seconds=reset_gap,
+            ),
+            fast_relock=bool(self.get_config_value(CONF_FAST_RELOCK, DEFAULT_FAST_RELOCK)),
+            fast_relock_offset=fast_offset,
+            radio=streamdetails.media_type == MediaType.RADIO,
+            talk_fallback=bool(self.get_config_value(CONF_TALK_FALLBACK, DEFAULT_TALK_FALLBACK)),
+            talk_after_misses=int(
+                self.get_config_value(CONF_TALK_MISSES, DEFAULT_TALK_MISSES) or DEFAULT_TALK_MISSES
+            ),
             recent=deque(maxlen=max(1, consensus)),
         )
         self._state[session_id] = state
@@ -255,10 +359,61 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         return None
 
     async def process_pcm_chunk(self, session_id: str, pcm_chunk: bytes) -> None:
-        """Copy the audio into the session ring; never wait for the network here."""
+        """
+        Copy the audio into the session ring and measure it for gaps.
+
+        Music Assistant drops audio rather than waiting for a provider, so
+        nothing here may take long: a level estimate per 250 ms of audio, and a
+        report only when the gap says the reported track is over.
+        """
         state = self._state.get(session_id)
-        if state is not None and not state.stopped:
-            state.ring.write(pcm_chunk)
+        if state is None or state.stopped:
+            return
+        state.ring.write(pcm_chunk)
+        for event in state.detector.feed(pcm_chunk):
+            self._on_segment_event(session_id, state, event)
+
+    def _on_segment_event(self, session_id: str, state: _SessionState, event: SegmentEvent) -> None:
+        """React to a gap in the input without touching the network."""
+        if event.kind is SegmentEventKind.GAP_START:
+            # Whatever is in flight is about the audio before the gap.
+            state.generation += 1
+            self._cancel_request(state)
+            self.logger.debug("Gap started on %s", session_id)
+            return
+        if event.kind is SegmentEventKind.GAP_LONG:
+            # The track is over even if the stylus never comes back down.
+            self._fall_back_to_source(session_id, state, f"the gap lasted {event.duration:.1f}s")
+            return
+        state.gap_at = event.at
+        self.logger.debug("Gap of %.1fs ended on %s", event.duration, session_id)
+        state.fast_path = True
+        state.wake.set()
+
+    def _fall_back_to_source(self, session_id: str, state: _SessionState, reason: str) -> None:
+        """
+        Show the source itself again, because the last recognised track is over.
+
+        Music Assistant shows what this provider reports until it is replaced,
+        so the fallback is a report of the source name rather than a withdrawal.
+        """
+        if state.reported is None or not state.label:
+            return
+        if not self.report_stream_metadata(session_id, StreamMetadata(title=state.label)):
+            state.stopped = True
+            self.logger.info(
+                "Stopped recognising %s: the stream reports its own metadata", session_id
+            )
+            return
+        state.reported = None
+        state.recent.clear()
+        self.logger.info("Back to %s: %s", state.label, reason)
+
+    @staticmethod
+    def _cancel_request(state: _SessionState) -> None:
+        """Stop a Shazam request whose audio no longer matches what plays."""
+        if state.request is not None and not state.request.done():
+            state.request.cancel()
 
     async def _finalize(self, session_id: str) -> AudioAnalysisData | None:
         """Return nothing: a live source is never stored as an analysis result."""
@@ -267,10 +422,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
     async def cancel(self, session_id: str) -> None:
         """Stop recognising a session and drop its audio."""
         state = self._state.pop(session_id, None)
-        if state is not None and state.task is not None:
-            state.task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await state.task
+        if state is not None:
+            state.stopped = True
+            self._cancel_request(state)
+            if state.task is not None:
+                state.task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await state.task
         await super().cancel(session_id)
 
     async def unload(self, is_removed: bool = False) -> None:
@@ -283,12 +441,26 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         await super().unload(is_removed)
 
     async def _recognise(self, session_id: str, state: _SessionState) -> None:
-        """Ask Shazam about the newest audio until the session ends."""
+        """
+        Ask Shazam about the newest audio until the session ends.
+
+        A fixed interval is only the fallback now: the loop also wakes when a
+        gap ends, waits until a full window of post-gap audio exists, and then
+        asks once. That is what turns a new record from "up to 50 seconds of the
+        previous title" into roughly the length of one window.
+        """
+        next_due = time.monotonic() + state.interval
         while not state.stopped:
-            await asyncio.sleep(state.interval)
+            await self._sleep_until(state, next_due)
+            state.wake.clear()
             if state.stopped or session_id not in self._state:
                 return
+            wait = self._gap_wait(state)
+            if wait is not None:
+                next_due = time.monotonic() + wait
+                continue
             if state.ring.seconds < state.window:
+                next_due = time.monotonic() + 1.0
                 continue
             sample = self._sample_for_shazam(state)
             if sample is None:
@@ -297,24 +469,114 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             level = pcm_rms_dbfs(sample)
             if level < state.silence_dbfs:
                 self.logger.debug("Skipping %s: %.1f dBFS is below the gate", session_id, level)
+                next_due = time.monotonic() + state.interval
                 continue
-            try:
-                async with asyncio.timeout(REQUEST_TIMEOUT):
-                    result = await identify(self._shazam, sample, state.sample_rate, state.channels)
-            except TimeoutError:
-                self.logger.debug("Shazam did not answer within %.0fs", REQUEST_TIMEOUT)
-                continue
-            except Exception as err:  # noqa: BLE001 - the network fails in many ways
-                self.logger.warning("Shazam request failed: %s", err)
+            asked, result = await self._ask(state, sample)
+            next_due = time.monotonic() + state.interval
+            if not asked:
                 continue
             if result is None:
+                state.fast_path = False
+                state.misses += 1
                 self.logger.debug(
                     "No Shazam match in the last %.0fs of %s", state.window, session_id
                 )
+                self._fall_back_on_misses(session_id, state)
                 continue
-            if not self._confirmed(state, result):
-                continue
-            self._report(session_id, state, result)
+            state.misses = 0
+            if self._accept(state, result):
+                self._report(session_id, state, result)
+
+    @staticmethod
+    async def _sleep_until(state: _SessionState, next_due: float) -> None:
+        """Wait for the deadline or for a gap to wake the loop, whichever is first."""
+        timeout = max(0.0, next_due - time.monotonic())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(state.wake.wait(), timeout)
+
+    @staticmethod
+    def _gap_wait(state: _SessionState) -> float | None:
+        """
+        Return how long to wait before asking, when a gap just ended.
+
+        Shazam needs a full window, and it must contain only post-gap audio,
+        otherwise the answer is still the track that ended.
+        """
+        if state.gap_at is None:
+            return None
+        missing = state.window - (state.detector.seconds - state.gap_at)
+        if missing > 0:
+            return missing + 0.5
+        state.gap_at = None
+        return None
+
+    async def _ask(self, state: _SessionState, sample: bytes) -> tuple[bool, Recognition | None]:
+        """
+        Ask Shazam about one window.
+
+        Returns whether the answer is usable at all, and the answer itself: a
+        gap that starts mid-request cancels it, and what it would have said is
+        about the audio before the gap.
+        """
+        generation = state.generation
+        state.request = asyncio.create_task(
+            identify(self._shazam, sample, state.sample_rate, state.channels)
+        )
+        try:
+            result = await asyncio.wait_for(state.request, REQUEST_TIMEOUT)
+        except TimeoutError:
+            self.logger.debug("Shazam did not answer within %.0fs", REQUEST_TIMEOUT)
+            return False, None
+        except asyncio.CancelledError:
+            if state.stopped:
+                raise
+            return False, None
+        except Exception as err:  # noqa: BLE001 - the network fails in many ways
+            self.logger.warning("Shazam request failed: %s", err)
+            return False, None
+        finally:
+            state.request = None
+        return state.generation == generation, result
+
+    def _fall_back_on_misses(self, session_id: str, state: _SessionState) -> None:
+        """
+        Show the station again when nothing in the audio matches.
+
+        A station that matches nothing is playing an advert, a talk break, or
+        music Shazam does not know. The previous title is wrong in all three
+        cases, so the card goes back to the station and the next match restores
+        it after a single answer.
+        """
+        if not state.radio or not state.talk_fallback or state.reported is None:
+            return
+        if state.misses < state.talk_after_misses:
+            return
+        self._fall_back_to_source(
+            session_id, state, f"nothing matched in {state.misses} attempts in a row"
+        )
+        state.relock_single = True
+
+    def _accept(self, state: _SessionState, result: Recognition) -> bool:
+        """
+        Return whether an answer may be reported.
+
+        Normally two answers must agree. After a gap one is enough, when the
+        window matched near the start of the track: that is a track that just
+        began, which is exactly what a gap promises.
+        """
+        if state.relock_single:
+            # A station that just came back from an advert is playing a song.
+            state.relock_single = False
+            state.recent.append(result.identity)
+            return True
+        if state.fast_path:
+            state.fast_path = False
+            offset = result.offset_seconds
+            if state.fast_relock and offset is not None and offset <= state.fast_relock_offset:
+                state.recent.append(result.identity)
+                self.logger.debug("Relocked %.0fs into a track after a gap", offset)
+                return True
+        return self._confirmed(state, result)
 
     def _sample_for_shazam(self, state: _SessionState) -> bytes | None:
         """Return the newest window as 16-bit PCM, or None when it cannot be converted."""

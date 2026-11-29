@@ -1,11 +1,12 @@
 #!/bin/sh
-# Run the Music Assistant integration tests inside the real server image.
+# Run the test suite inside the real Music Assistant server image.
 #
 #   tools/container_test.sh [image]
 #
-# Copies the provider into the server's providers package and runs the
-# MA-dependent tests with the image's own Python, so the tests see the same
-# base classes the provider will run against.
+# The checkout is mounted as a whole, and the provider is removed from the
+# image's own providers package first: the tests import it from the checkout, and
+# tests/test_files.py asserts that the server does not ship a provider with this
+# domain.
 set -eu
 
 IMAGE=${1:-ghcr.io/music-assistant/server:beta}
@@ -19,14 +20,16 @@ trap 'docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
 
 SITE=$(docker exec "$NAME" "$PY" -c \
   'import pathlib, music_assistant; print(pathlib.Path(music_assistant.__file__).parent)')
-echo "providers dir: $SITE/providers"
+docker exec "$NAME" sh -c "rm -rf $SITE/providers/shazam_nowplaying"
 
-docker cp "$ROOT/custom_components/shazam_nowplaying" "$NAME:$SITE/providers/shazam_nowplaying"
 if docker exec "$NAME" "$PY" -m pip --version >/dev/null 2>&1; then
     docker exec "$NAME" "$PY" -m pip install -q --disable-pip-version-check \
-        shazamio==0.9.0 pytest pytest-asyncio
+        pytest pytest-asyncio
 else
-    docker exec "$NAME" uv pip install -q --python "$PY" shazamio==0.9.0 pytest pytest-asyncio
+    docker exec "$NAME" /app/venv/bin/uv pip install -q --python "$PY" pytest pytest-asyncio
 fi
-docker cp "$ROOT/tests/test_provider_ma.py" "$NAME:/tmp/test_provider_ma.py"
-docker exec -w /tmp "$NAME" "$PY" -m pytest test_provider_ma.py -q -o asyncio_mode=auto
+
+tar -cf - -C "$ROOT" \
+    --exclude=.venv --exclude=.git --exclude=__pycache__ --exclude=.pytest_cache \
+    . | docker exec -i "$NAME" sh -c 'rm -rf /repo && mkdir -p /repo && tar -xf - -C /repo'
+docker exec -w /repo "$NAME" "$PY" -m pytest tests -q -o asyncio_mode=auto

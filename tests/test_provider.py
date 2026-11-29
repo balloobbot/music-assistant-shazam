@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import struct
+from collections import deque
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -34,6 +35,7 @@ from music_assistant_models.provider import ProviderManifest
 from music_assistant_models.streamdetails import StreamDetails, StreamMetadata
 
 from shazam_nowplaying.provider import ShazamNowPlayingProvider
+from shazam_nowplaying.recognizer import Recognition
 
 PCM = AudioFormat(content_type=ContentType.PCM_S16LE, sample_rate=8000, bit_depth=16, channels=2)
 SECOND = PCM.sample_rate * PCM.channels * 2
@@ -75,6 +77,24 @@ class FakeMass:
     def create_task(self, coro: Any) -> asyncio.Task[Any]:
         """Run provider tasks on the test loop."""
         return asyncio.create_task(coro)
+
+
+class SequenceShazam:
+    """A Shazam client that answers from a script, then matches nothing."""
+
+    def __init__(self, answers: list[Any]) -> None:
+        """Keep the script and a request counter."""
+        self.answers = list(answers)
+        self.calls = 0
+
+    async def recognize(self, data: bytes) -> Any:
+        """Answer with the next scripted result, or nothing."""
+        self.calls += 1
+        return self.answers.pop(0) if self.answers else None
+
+    async def close(self) -> None:
+        """Match the real client's teardown."""
+        return
 
 
 class FakeShazam:
@@ -351,6 +371,173 @@ async def test_the_source_name_can_be_switched_off() -> None:
     (_, metadata) = mass.shown[0]
     assert metadata.album == "Urwany film"
     await provider.cancel(session_id)
+
+
+ANSWER_AT_START = {
+    **ANSWER,
+    "matches": [{"id": "1", "offset": 4.0, "timeskew": 0.0002}],
+}
+
+
+async def test_a_long_gap_falls_back_to_the_station() -> None:
+    """When a record ends, the card shows the source again instead of the last track."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    session_id = "gap-reset"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+    assert mass.shown[-1][1].title == "Wódeczka"
+
+    await provider.process_pcm_chunk(session_id, b"\x00" * SECOND * 10)
+
+    await _wait_for(lambda: len(mass.shown) == 2)
+    assert mass.shown[-1][1].title == "Radio Freccia"
+    await provider.cancel(session_id)
+
+
+async def test_a_short_gap_keeps_the_track() -> None:
+    """A gap between two tracks is too short to clear the card."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    session_id = "gap-short"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    await provider.process_pcm_chunk(session_id, b"\x00" * SECOND)
+    await asyncio.sleep(0.2)
+
+    assert len(mass.shown) == 1
+    assert mass.shown[0][1].title == "Wódeczka"
+    await provider.cancel(session_id)
+
+
+async def test_a_gap_relocks_on_one_answer() -> None:
+    """After a gap, a match at the start of a track is reported at once."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    shazam = FakeShazam(ANSWER_AT_START)
+    provider._shazam = shazam
+    session_id = "gap-relock"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+    # No interval request may fire any more: only the gap can wake the loop.
+    provider._state[session_id].interval = 30.0
+
+    await provider.process_pcm_chunk(session_id, b"\x00" * SECOND * 10)
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+
+    await _wait_for(lambda: len(mass.shown) == 3)
+    assert shazam.calls == 3
+    assert mass.shown[-1][1].title == "Wódeczka"
+    await provider.cancel(session_id)
+
+
+async def test_a_mid_track_match_after_a_gap_still_needs_two() -> None:
+    """A match deep inside a track says nothing about a track starting, so it waits."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    shazam = FakeShazam()
+    provider._shazam = shazam
+    session_id = "gap-skipped"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+    provider._state[session_id].interval = 30.0
+
+    await provider.process_pcm_chunk(session_id, b"\x00" * SECOND * 10)
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await asyncio.sleep(0.3)
+
+    assert shazam.calls == 3
+    assert len(mass.shown) == 2
+    assert mass.shown[-1][1].title == "Radio Freccia"
+    await provider.cancel(session_id)
+
+
+async def test_a_station_that_matches_nothing_shows_its_name() -> None:
+    """An advert or a talk break clears the song, and the next match brings it back."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = SequenceShazam([ANSWER, ANSWER, None, None, ANSWER])
+    session_id = "talk-1"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+    assert mass.shown[-1][1].title == "Wódeczka"
+
+    await _wait_for(lambda: len(mass.shown) == 2)
+    assert mass.shown[-1][1].title == "Radio Freccia"
+
+    await _wait_for(lambda: len(mass.shown) == 3)
+    assert mass.shown[-1][1].title == "Wódeczka"
+    await provider.cancel(session_id)
+
+
+async def test_a_live_source_keeps_its_track_when_nothing_matches() -> None:
+    """A record Shazam cannot identify is still playing; only a station falls back."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = SequenceShazam([ANSWER, ANSWER, None, None, None])
+    session_id = "talk-line-in"
+
+    assert await provider.start_analysis(session_id, _streamdetails(), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+    await asyncio.sleep(0.3)
+
+    assert len(mass.shown) == 1
+    assert mass.shown[0][1].title == "Wódeczka"
+    await provider.cancel(session_id)
+
+
+async def test_the_talk_fallback_can_be_switched_off() -> None:
+    """With the option off the last title stays, however long nothing matches."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = SequenceShazam([ANSWER, ANSWER, None, None, None])
+    _set_config(provider, radio_talk_fallback=False)
+    session_id = "talk-off"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+    await asyncio.sleep(0.3)
+
+    assert len(mass.shown) == 1
+    await provider.cancel(session_id)
+
+
+def test_one_answer_restores_the_song_after_a_talk_break() -> None:
+    """Coming back from an advert, the station is clearly playing a song."""
+    provider = _provider()
+    state = SimpleNamespace(
+        relock_single=True,
+        recent=deque(maxlen=2),
+        fast_path=False,
+        fast_relock=True,
+        fast_relock_offset=30.0,
+    )
+    result = Recognition(title="Zick Zack", artist="Rammstein")
+
+    assert provider._accept(state, result) is True
+    assert state.relock_single is False
 
 
 async def test_a_line_in_is_labelled_with_its_device() -> None:

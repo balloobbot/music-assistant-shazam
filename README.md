@@ -28,15 +28,24 @@ in dev mode with this folder as its provider source.
 
 ## Options
 
-| Option | Default | Meaning |
-| :-- | :-- | :-- |
-| Recognition interval | 25 s | time between two Shazam requests |
-| Audio sent to Shazam | 12 s | signature window, 12 is the maximum Shazam accepts |
-| Silence gate | −45 dBFS | quieter windows are skipped |
-| Answers that must agree | 2 | identical answers in a row before a track is reported |
-| Show the source name | on | append the station or input to the album line |
-| Also recognise radio stations | on | stations that send their own metadata are left alone |
-| Show the position in the track | off | report the matched offset as progress |
+Settings a listener changes without reading a manual are shown first; the numbers that
+only need touching when a source misbehaves are under *Advanced*.
+
+| Option | Default | Where | Meaning |
+| :-- | :-- | :-- | :-- |
+| Show the source name | on | normal | append the station or input to the album line; also what the fallback shows |
+| Also recognise radio stations | on | normal | stations that send their own metadata are left alone |
+| Show the position in the track | off | normal | report the matched offset as progress |
+| Recognition interval | 25 s | normal | time between two Shazam requests |
+| Recognise again quickly after a gap | on | normal | wake on the gap instead of waiting out the interval |
+| Fall back when a station matches nothing | on | normal | adverts and talk breaks clear the song and show the station |
+| Audio sent to Shazam | 12 s | advanced | signature window; 12 is the maximum Shazam accepts |
+| Answers that must agree | 2 | advanced | identical answers in a row before a track is reported |
+| Silence gate | −45 dBFS | advanced | quieter windows are skipped |
+| Gap before the card falls back | 8 s | advanced | a quiet run this long means the record stopped; a track-to-track gap is 4–6 s |
+| Drop that counts as a gap | 15 dB | advanced | how far below the programme the level must fall; a groove gap sits 15–30 dB down |
+| Offset that counts as a track start | 30 s | advanced | after a gap, a match this near the beginning is reported after one answer |
+| Unmatched answers before falling back | 2 | advanced | how many misses in a row it takes |
 
 ## How it works
 
@@ -61,6 +70,48 @@ live source ──1 s PCM──► process_pcm_chunk ─► ring buffer (window 
 - When a stream reports metadata of its own, Music Assistant refuses the report and the
   recogniser stops for that session.
 
+### When the record ends
+
+The audio is measured in 250 ms frames as it arrives, and each frame is compared with
+the median of the programme heard in the last ten seconds. A live input is never
+digital silence between two tracks — a groove gap sits 15 to 30 dB below the music —
+so the comparison is relative, not a fixed level.
+
+- A quiet run of **0.6 s** or more is a gap when the level falls off a cliff. A fade is
+  not, until it has lasted **2 s**: a pressing with high surface noise fades into the
+  gap instead of dropping, and a fade that stays down is a track ending.
+- A gap of **8 s** or more means the record stopped or the side ended, and the card
+  falls back to the station or the input name. Eight, not three, because the ordinary
+  gap between two tracks is four to six seconds and clearing on every track change
+  makes the card blink. The gap must also be **22 dB below the programme**: a song that
+  merely goes quiet keeps its card, because clearing it would be worse than showing the
+  previous title a little longer. Music Assistant shows a report until it is replaced,
+  so the fallback is a report of the source name, not a withdrawal.
+- Either way the recogniser **wakes on the gap** and waits only for one full 12 s
+  window of post-gap audio, instead of sleeping out the rest of the interval. After a
+  gap, one answer is enough when the match lies within the first 30 s of the track:
+  that is a record that just began. A needle dropped in the middle of a track still
+  needs the usual two agreeing answers, because nothing about it says a track started.
+
+The fallback needs the source name, so it is off when *Show the source name* is off.
+
+### When the station goes to talk
+
+A radio station needs no audio analysis for this: an advert, a talk break and a song
+Shazam does not know all have one thing in common — **nothing matches**. When two
+answers in a row match nothing, the card goes back to the station name, and the next
+match brings the song back after a single answer.
+
+That is deliberately not a speech detector. Broadcast processing flattens the pauses
+and dynamics a speech detector would look for, and every cheap audio feature measured
+on real streams (level pauses, stereo width, zero crossings) either measured the codec
+or the compressor instead. What is left is the recognition itself, which is reliable
+exactly when it matters: during an advert or a talk break, Shazam has nothing to say.
+
+The cost is latency: the card clears on the first unmatched answer, so up to one
+interval after the break starts. Set *Unmatched answers before falling back* to 1 to
+react sooner, at the risk of clearing on a song Shazam merely missed.
+
 ## What was measured (2026-11-28)
 
 | Case | Result |
@@ -73,6 +124,12 @@ live source ──1 s PCM──► process_pcm_chunk ─► ring buffer (window 
 | Radio Freccia, Virgin Radio (live) | matched in ~0.3 s |
 | Antyradio (live, four different feeds) | never matched; a talk-heavy station with no ICY titles either |
 | Vinyl through the Sendspin line-in | matched and shown on a player in another room |
+| Pink Floyd — *Money* (382 s, digital) | two quiet passages of 1.0 s and 1.5 s; neither reached the fallback, so no false reset |
+| *The Meters* (36 min vinyl rip video, 12 tracks) | 12 gaps for 11 boundaries — every track boundary found, depths 22–27 dB; 1 long enough to fall back |
+| Alan Silvestri — *Predator* (75 min, two-sided vinyl rip) | 77 gaps, 6 long enough to fall back; a quiet score gives many shallow gaps, none of which clear the card |
+| Rammstein — *Zeit* (single-file album, 44 min) | 17 gaps for 11 tracks, 1 long enough to fall back |
+| MGO 2022 (80 min concert, talking between songs) | 21 gaps, 1 long enough to fall back — speech and applause never look like silence |
+| Antyradio (5 min live, 128 kbps AAC) | nothing matched for the first two minutes, then *Republika — Odchodząc* matched: adverts and talk are exactly "no match" |
 
 ## Inspiration and credits
 

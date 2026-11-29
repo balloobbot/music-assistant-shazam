@@ -12,6 +12,12 @@ CONF_CONSENSUS: Final[str] = "consensus"
 CONF_SHOW_POSITION: Final[str] = "show_position"
 CONF_RADIO: Final[str] = "radio"
 CONF_SOURCE_LABEL: Final[str] = "source_label"
+CONF_GAP_RESET: Final[str] = "gap_reset_seconds"
+CONF_GAP_DROP: Final[str] = "gap_drop_db"
+CONF_FAST_RELOCK: Final[str] = "fast_relock"
+CONF_FAST_RELOCK_OFFSET: Final[str] = "fast_relock_max_offset"
+CONF_TALK_FALLBACK: Final[str] = "radio_talk_fallback"
+CONF_TALK_MISSES: Final[str] = "radio_talk_after_misses"
 
 # Seconds between two recognitions. Shazam throttles bursts: the first request
 # answers in ~1.5 s, a rapid second one can be retried for a minute.
@@ -47,6 +53,35 @@ DEFAULT_SOURCE_LABEL: Final[bool] = True
 
 # Report the position inside the recognised track, when the answer carries one.
 DEFAULT_SHOW_POSITION: Final[bool] = False
+
+# A lifted stylus, a side change or the run-out: a quiet run this long means the
+# reported track is over, so the card falls back to the name of the source. Eight
+# seconds leaves the ordinary gap between two tracks alone, which is 4 to 6 s on
+# a pressing.
+DEFAULT_GAP_RESET_SECONDS: Final[int] = 8
+MIN_GAP_RESET_SECONDS: Final[int] = 0
+MAX_GAP_RESET_SECONDS: Final[int] = 60
+
+# How far below the programme a frame must fall to be quiet. A groove gap on a
+# pressing sits 15 to 30 dB down, never at digital silence.
+DEFAULT_GAP_DROP_DB: Final[int] = 15
+MIN_GAP_DROP_DB: Final[int] = 6
+MAX_GAP_DROP_DB: Final[int] = 40
+
+# Recognise again as soon as a full window exists after a gap, and accept the
+# first answer when it lands at the start of a track.
+DEFAULT_FAST_RELOCK: Final[bool] = True
+DEFAULT_FAST_RELOCK_OFFSET: Final[int] = 30
+MIN_FAST_RELOCK_OFFSET: Final[int] = 5
+MAX_FAST_RELOCK_OFFSET: Final[int] = 120
+
+# A radio station that matches nothing is playing an advert, a talk break or
+# music Shazam does not know. The previous title is wrong in every case, so the
+# card goes back to the station after this many answers in a row.
+DEFAULT_TALK_FALLBACK: Final[bool] = True
+DEFAULT_TALK_MISSES: Final[int] = 2
+MIN_TALK_MISSES: Final[int] = 1
+MAX_TALK_MISSES: Final[int] = 5
 
 # Extra audio kept beyond the window, so a short source buffer still fills one.
 RING_SLACK_SECONDS: Final[float] = 3.0

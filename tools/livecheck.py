@@ -1,5 +1,4 @@
-# ruff: noqa: T201, PLC0415, INP001, S603
-# ruff: noqa: T201, PLC0415
+# ruff: noqa: T201, INP001, S603
 """
 Cut windows out of a real audio file and ask Shazam what they are.
 
@@ -20,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shazam_nowplaying"))
 
 from recognizer import WINDOW_SECONDS, PcmRing, identify, pcm_rms_dbfs
 

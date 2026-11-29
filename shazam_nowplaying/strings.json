@@ -4,33 +4,57 @@
     "description": "Identifies what a live input such as a turntable, or a radio station that sends no titles of its own, plays, with Shazam."
   },
   "config_entries": {
-    "interval": {
-      "label": "Recognition interval",
-      "description": "Seconds between two Shazam requests while a source plays. Shazam throttles bursts, so shorter is not always faster."
-    },
-    "window": {
-      "label": "Audio sent to Shazam",
-      "description": "Seconds of audio per request. Shazam's own clients send 12 seconds and answers nothing at all from 15 seconds upward."
-    },
-    "silence_dbfs": {
-      "label": "Silence gate",
-      "description": "Level in dBFS below which a window is not sent. Skips a run-out groove, a needle drop and a paused stylus."
-    },
-    "consensus": {
-      "label": "Answers that must agree",
-      "description": "How many identical answers in a row report a track. Two rejects most false positives from surface noise on a worn record."
-    },
     "source_label": {
       "label": "Show the source name",
-      "description": "Show the radio station or the live input next to the album, so the player still says which source is playing once a track has been recognised."
+      "description": "Show the radio station or the live input next to the album, so the player still says which source is playing once a track has been recognised. The fallback that clears the song when a record ends needs this name, so it is off when this is off."
     },
     "radio": {
       "label": "Also recognise radio stations",
-      "description": "Recognise what a radio station plays when the station sends no metadata of its own. Stations that report their own metadata are left alone."
+      "description": "Recognise what a radio station plays when the station sends no metadata of its own. Stations that report their own titles are left alone."
     },
     "show_position": {
       "label": "Show the position in the track",
       "description": "Report how far into the recognised track the window matched, so the player shows progress instead of only the title."
+    },
+    "interval": {
+      "label": "Recognition interval",
+      "description": "Seconds between two Shazam requests while a source plays. Shorter reacts sooner, but Shazam throttles bursts: a second request right after another can take a minute to answer, so 25 seconds is a sensible floor."
+    },
+    "fast_relock": {
+      "label": "Recognise again quickly after a gap",
+      "description": "After the gap between two tracks, ask as soon as a full window of new audio exists instead of waiting for the interval, and accept the first answer when it lands at the start of a track. This is what makes the next track appear in about 15 seconds instead of up to 50."
+    },
+    "radio_talk_fallback": {
+      "label": "Fall back when a station matches nothing",
+      "description": "Adverts and talk breaks match nothing at all. Show the station name again instead of the last song, and bring the song back when the music returns."
+    },
+    "window": {
+      "label": "Audio sent to Shazam",
+      "description": "Seconds of audio per request. Shazam's own clients send 12 and answers nothing at all from 15 seconds upward, so 12 is both the default and the ceiling."
+    },
+    "consensus": {
+      "label": "Answers that must agree",
+      "description": "How many identical answers in a row report a track. Two rejects most false matches from surface noise on a worn record; one reacts faster."
+    },
+    "silence_dbfs": {
+      "label": "Silence gate",
+      "description": "Level in dBFS below which a window is not sent at all. Skips a run-out groove, a needle drop and a paused stylus, so they cost no request."
+    },
+    "gap_reset_seconds": {
+      "label": "Gap before the card falls back",
+      "description": "A quiet run this long means the record has stopped or the side has ended, and the card shows the input name again. Eight seconds leaves the ordinary gap between two tracks alone, which is four to six seconds on a pressing. Raise it if the card blinks between tracks; lower it to clear sooner after the needle lifts."
+    },
+    "gap_drop_db": {
+      "label": "Drop that counts as a gap",
+      "description": "How far below the music the level must fall to count as quiet. The groove between two tracks sits 15 to 30 dB down, never at digital silence. Lower it for a very quiet pressing, raise it if a noisy record produces false gaps."
+    },
+    "fast_relock_max_offset": {
+      "label": "Offset that counts as a track start",
+      "description": "After a gap, a match this near the beginning of the reference track is treated as a track that just started and reported after one answer. Deeper matches still need the usual agreement, because a needle dropped mid-track says nothing about a track beginning."
+    },
+    "radio_talk_after_misses": {
+      "label": "Unmatched answers before falling back",
+      "description": "How many answers in a row must match nothing before the card goes back to the station. One reacts on the first miss; two is less likely to clear on a song Shazam merely missed."
     }
   }
 }
