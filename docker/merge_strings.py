@@ -1,3 +1,4 @@
+# ruff: noqa: INP001, T201
 """
 Merge the provider's strings.json into the server's English translation bundle.
 
