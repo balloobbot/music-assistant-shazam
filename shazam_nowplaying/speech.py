@@ -180,7 +180,7 @@ class ClapClassifier:
             torch.set_num_threads(max(1, min(4, os.cpu_count() or 4)))
             processor = ClapProcessor.from_pretrained(self._model_id)
             model = ClapModel.from_pretrained(self._model_id)
-            model.eval()  # type: ignore[no-untyped-call]
+            model.eval()
             prompts = MUSIC_PROMPTS + SPEECH_PROMPTS
             inputs = processor(text=list(prompts), return_tensors="pt", padding=True)
             with torch.no_grad():
