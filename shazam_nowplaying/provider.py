@@ -196,11 +196,11 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 key=CONF_SPEECH,
                 type=ConfigEntryType.STRING,
                 default_value=DEFAULT_SPEECH,
-                options=(
+                options=[
                     ConfigValueOption(SPEECH_OFF, title="Off"),
                     ConfigValueOption("radio_casts", title="Radio and casts"),
                     ConfigValueOption(SPEECH_ALL, title="Every live input"),
-                ),
+                ],
                 required=False,
             ),
             ConfigEntry(
@@ -799,11 +799,11 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             return
         finally:
             state.speech_task = None
-        if state.stopped:
+        if session_id not in self._state:
             return
         self.logger.log(
             VERBOSE_LOG_LEVEL,
-            "Speech gate %s: %s (margin %.2f, %.2fs)",
+            "Speech gate %s: %s (margin %+.2f, %.2fs)",
             session_id,
             verdict.kind,
             verdict.margin,

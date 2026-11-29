@@ -18,14 +18,14 @@ from __future__ import annotations
 import os
 import threading
 from dataclasses import dataclass, field
-from typing import Final
+from typing import Any, Final
 
 import numpy as np
 
 try:  # the eval tool imports this module as a top-level file
     from .recognizer import downconvert_to_s16
 except ImportError:  # pragma: no cover - only the tools path
-    from recognizer import downconvert_to_s16
+    from recognizer import downconvert_to_s16  # type: ignore[no-redef]
 
 MODEL_ID: Final[str] = "laion/clap-htsat-fused"
 SAMPLE_RATE: Final[int] = 48000
@@ -57,7 +57,7 @@ SPEECH_PROMPTS: Final[tuple[str, ...]] = (
 )
 
 
-def _embedding(output: object) -> object:
+def _embedding(output: Any) -> Any:
     """Return the pooled embedding, whichever shape the model version returns."""
     return getattr(output, "pooler_output", output)
 
@@ -115,7 +115,7 @@ def to_mono_48k(
         return np.zeros(0, dtype=np.float32)
     source = np.arange(mono.size, dtype=np.float64)
     target = np.linspace(0.0, mono.size - 1, wanted)
-    return np.interp(target, source, mono).astype(np.float32)
+    return np.asarray(np.interp(target, source, mono), dtype=np.float32)
 
 
 @dataclass
@@ -154,9 +154,9 @@ class ClapClassifier:
     def __init__(self, model_id: str = MODEL_ID) -> None:
         """Keep the model id; nothing is loaded until the first classification."""
         self._model_id = model_id
-        self._model = None
-        self._processor = None
-        self._text_embeddings = None
+        self._model: Any = None
+        self._processor: Any = None
+        self._text_embeddings: Any = None
         self._lock = threading.Lock()
 
     @property
@@ -179,7 +179,8 @@ class ClapClassifier:
                 return
             torch.set_num_threads(max(1, min(4, os.cpu_count() or 4)))
             processor = ClapProcessor.from_pretrained(self._model_id)
-            model = ClapModel.from_pretrained(self._model_id).eval()
+            model = ClapModel.from_pretrained(self._model_id)
+            model.eval()  # type: ignore[no-untyped-call]
             prompts = MUSIC_PROMPTS + SPEECH_PROMPTS
             inputs = processor(text=list(prompts), return_tensors="pt", padding=True)
             with torch.no_grad():
@@ -188,7 +189,6 @@ class ClapClassifier:
             self._text_embeddings = text
             self._processor = processor
             self._model = model
-        _ = torch  # keep the import alive for the classifier
 
     def classify(self, window: np.ndarray, bias: float = DEFAULT_SPEECH_BIAS) -> Verdict:
         """

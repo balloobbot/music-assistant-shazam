@@ -88,7 +88,10 @@ def label_at(labels: list[tuple[float, str]], at: float) -> str | None:
 def _timeline(verdicts: list[tuple[float, str, float]], step: float) -> None:
     """Print the verdicts as runs, which is all an unlabelled file can show."""
     print("\ntimeline:")
-    run_kind, run_start, run_count, margins = None, 0.0, 0, []
+    run_kind: str | None = None
+    run_start = 0.0
+    run_count = 0
+    margins: list[float] = []
     for at, kind, margin in [*verdicts, (None, "", 0.0)]:
         if kind != run_kind:
             if run_kind is not None:
@@ -96,7 +99,7 @@ def _timeline(verdicts: list[tuple[float, str, float]], step: float) -> None:
                     f"  {run_start:8.1f}s  {run_kind:6} {run_count * step:5.0f}s"
                     f"  margin {sum(margins) / len(margins):+.2f}"
                 )
-            run_kind, run_start, run_count, margins = kind, at, 0, []
+            run_kind, run_start, run_count, margins = kind, float(at or 0.0), 0, []
         if kind:
             run_count += 1
             margins.append(margin)

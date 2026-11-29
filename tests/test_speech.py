@@ -114,10 +114,14 @@ def test_the_gate_waits_for_a_full_window() -> None:
     gate = SpeechGate(8000, 2, 2, float_samples=False)
 
     gate.feed(_stereo_s16(1.0))
-    assert gate.ready is False
+    ready_after_one_second = gate.ready
     gate.feed(_stereo_s16(1.0))
-    assert gate.ready is True
-    assert gate.window().size == int(SAMPLE_RATE * WINDOW)
+    ready_after_two = gate.ready
+    window = gate.window()
+
+    assert ready_after_one_second is False
+    assert ready_after_two is True
+    assert window.size == int(SAMPLE_RATE * WINDOW)
 
 
 def test_the_gate_keeps_only_the_newest_audio() -> None:

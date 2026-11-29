@@ -556,9 +556,11 @@ async def test_settings_apply_without_dropping_the_session() -> None:
 def test_speech_detection_follows_the_source_scope() -> None:
     """Radio and casts get CLAP by default; a turntable does not."""
     provider = _provider()
-    radio = SimpleNamespace(media_type=MediaType.RADIO, provider="tunein--test")
-    line_in = SimpleNamespace(media_type=MediaType.AUDIO_SOURCE, provider="sendspin--test")
-    cast = SimpleNamespace(media_type=MediaType.AUDIO_SOURCE, provider="airplay_receiver--test")
+    radio: Any = SimpleNamespace(media_type=MediaType.RADIO, provider="tunein--test")
+    line_in: Any = SimpleNamespace(media_type=MediaType.AUDIO_SOURCE, provider="sendspin--test")
+    cast: Any = SimpleNamespace(
+        media_type=MediaType.AUDIO_SOURCE, provider="airplay_receiver--test"
+    )
 
     assert provider._speech_wanted(radio) is True
     assert provider._speech_wanted(cast) is True
