@@ -39,6 +39,7 @@ only need touching when a source misbehaves are under *Advanced*.
 | Recognition interval | 25 s | normal | time between requests once a track is settled |
 | Quick check interval | 6 s | normal | time between requests while an answer is unsettled |
 | Recognise again quickly after a gap | on | normal | wake on the gap instead of waiting out the interval |
+| Detect speech with CLAP | radio and casts | normal | speech clears the card and pauses requests during adverts and links |
 | Fall back when a station matches nothing | on | normal | adverts and talk breaks clear the song and show the station |
 | Audio sent to Shazam | 12 s | advanced | signature window; 12 is the maximum Shazam accepts |
 | Answers that must agree | 1 | advanced | identical answers in a row before a track is reported |
@@ -114,6 +115,29 @@ exactly when it matters: during an advert or a talk break, Shazam has nothing to
 The cost is latency: the card clears on the first unmatched answer, so up to one
 interval after the break starts. Raise *Unmatched answers before falling back* to 2 to
 wait for a second opinion, at the cost of an interval.
+
+### Speech detection (CLAP)
+
+Shazam's no-match is a reliable but slow tell for talk. On top of it the provider
+can ask a small audio model directly: every two seconds it embeds the live window with
+**CLAP** (`laion/clap-htsat-fused`) and compares it with the embeddings of a few
+prompts — *music*, *a song with instruments*, *a person speaking*, *someone talking on
+the radio*. Whichever side wins, with a 3 s margin before the verdict changes.
+
+- **3 s of speech** clears the card and **pauses Shazam requests** until 4 s of music
+  return, so an advert or a DJ link costs nothing to identify and the card clears in
+  about five seconds instead of waiting for a miss.
+- It runs off the audio path: the window is classified in a worker, and a window is
+  dropped rather than queued when the worker is busy.
+- One window costs about **0.2 s of CPU** on a four-core host and the model holds
+  roughly **1 GB** while it runs, downloaded on first use into the Hugging Face cache.
+- **Radio and casts by default.** A turntable has no adverts and the vinyl path already
+  has gap detection; choose *Every live input* to include it.
+- **Slow hosts switch it off by themselves**: if the median window takes more than 2 s,
+  detection is disabled for that session and the reason is logged.
+
+It complements the no-match rule rather than replacing it: CLAP clears early during
+talk, and a Shazam miss still clears for music that simply cannot be identified.
 
 ### How often it asks
 

@@ -18,6 +18,7 @@ CONF_GAP_RESET: Final[str] = "gap_reset_seconds"
 CONF_GAP_DROP: Final[str] = "gap_drop_db"
 CONF_FAST_RELOCK: Final[str] = "fast_relock"
 CONF_FAST_RELOCK_OFFSET: Final[str] = "fast_relock_max_offset"
+CONF_SPEECH: Final[str] = "speech_detection"
 CONF_TALK_FALLBACK: Final[str] = "radio_talk_fallback"
 CONF_TALK_MISSES: Final[str] = "radio_talk_after_misses"
 
@@ -94,6 +95,13 @@ MAX_SETTLED_OFFSET: Final[int] = 300
 # A radio station that matches nothing is playing an advert, a talk break or
 # music Shazam does not know. The previous title is wrong in every case, so the
 # card goes back to the station after this many answers in a row.
+# Where CLAP may decide that a source is talking. A radio station and a cast
+# receiver benefit; a turntable does not, and it costs about a gigabyte.
+DEFAULT_SPEECH: Final[str] = "radio_casts"
+SPEECH_OFF: Final[str] = "off"
+SPEECH_RADIO_CASTS: Final[str] = "radio_casts"
+SPEECH_ALL: Final[str] = "all"
+
 DEFAULT_TALK_FALLBACK: Final[bool] = True
 DEFAULT_TALK_MISSES: Final[int] = 1
 MIN_TALK_MISSES: Final[int] = 1

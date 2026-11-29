@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 — 2026-11-29
+
+- **Speech detection with CLAP.** A two-second window is embedded with
+  `laion/clap-htsat-fused` and compared with prompts for music and speech. Three seconds
+  of speech clears the card and pauses Shazam requests; four seconds of music resume
+  them. It runs in a worker off the audio path, costs about 0.2 s of CPU per window and
+  roughly a gigabyte of memory, and disables itself on a host that cannot keep up.
+- The setting chooses *Off*, *Radio and casts* (default) or *Every live input*, so a
+  turntable stays on the gap detector alone.
+- Tools: `speech_eval.py` scores the gate against a recording, and `icy-capture.py`
+  records a station together with the titles it announces, as labels.
+
 ## 0.2.0 — 2026-11-29
 
 - **Gaps between tracks.** The audio is measured in 250 ms frames against the

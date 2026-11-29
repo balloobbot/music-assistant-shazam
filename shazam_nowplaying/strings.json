@@ -63,6 +63,15 @@
     "radio_talk_after_misses": {
       "label": "Unmatched answers before falling back",
       "description": "How many answers in a row must match nothing before the card goes back to the station. One clears on the first miss; two waits for a second opinion before clearing, and therefore takes an interval longer."
+    },
+    "speech_detection": {
+      "label": "Detect speech with CLAP",
+      "description": "Classify the live audio as speech or music with the CLAP model already used for sonic analysis. Speech clears the card and pauses Shazam requests during adverts and talk. It costs about a gigabyte of memory while a source plays and switches itself off when the host is too slow. Radio and casts by default, because a turntable has no adverts.",
+      "options": {
+        "off": "Off",
+        "radio_casts": "Radio and casts",
+        "all": "Every live input"
+      }
     }
   }
 }

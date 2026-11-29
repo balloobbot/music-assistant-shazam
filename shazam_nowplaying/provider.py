@@ -16,7 +16,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from music_assistant_models.config_entries import ConfigEntry
+from music_assistant_models.config_entries import ConfigEntry, ConfigValueOption
 from music_assistant_models.enums import ConfigEntryType, MediaType
 from music_assistant_models.streamdetails import StreamMetadata
 
@@ -36,6 +36,7 @@ from .constants import (
     CONF_SHOW_POSITION,
     CONF_SILENCE,
     CONF_SOURCE_LABEL,
+    CONF_SPEECH,
     CONF_TALK_FALLBACK,
     CONF_TALK_MISSES,
     CONF_WINDOW,
@@ -51,6 +52,7 @@ from .constants import (
     DEFAULT_SHOW_POSITION,
     DEFAULT_SILENCE_DBFS,
     DEFAULT_SOURCE_LABEL,
+    DEFAULT_SPEECH,
     DEFAULT_TALK_FALLBACK,
     DEFAULT_TALK_MISSES,
     DEFAULT_WINDOW,
@@ -76,10 +78,13 @@ from .constants import (
     MIN_WINDOW,
     REQUEST_TIMEOUT,
     RING_SLACK_SECONDS,
+    SPEECH_ALL,
+    SPEECH_OFF,
     SUPPORTED_BIT_DEPTHS,
 )
 from .recognizer import PcmRing, Recognition, downconvert_to_s16, identify, pcm_rms_dbfs
 from .segmenter import GapDetector, SegmentEvent, SegmentEventKind
+from .speech import ClapClassifier, SpeechGate
 
 if TYPE_CHECKING:
     from music_assistant_models.config_entries import ProviderConfig
@@ -123,6 +128,13 @@ class _SessionState:
     talk_after_misses: int = 2
     misses: int = 0
     relock_single: bool = False
+    # Speech detection: the gate buffers audio, the task classifies one window
+    # at a time, and the timings feed the slow-host guard.
+    speech: SpeechGate | None = None
+    speech_task: asyncio.Task[None] | None = None
+    speech_frozen: bool = False
+    speech_disabled: bool = False
+    speech_timings: deque[float] = field(default_factory=lambda: deque(maxlen=5))
     request: asyncio.Task[Recognition | None] | None = None
     stopped: bool = False
     # Set when a gap ends or the deadline moves, to wake the recognition loop.
@@ -136,10 +148,17 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
     # often send no metadata of their own.
     media_types = frozenset({MediaType.AUDIO_SOURCE, MediaType.RADIO})
 
+    # A cast receiver publishes an audio source like the turntable does, so the
+    # provider domain is what tells them apart.
+    CAST_PROVIDERS = frozenset({"airplay_receiver", "ariacast_receiver"})
+    # A window slower than this on average means the host cannot keep up.
+    SLOW_INFERENCE_SECONDS = 2.0
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Initialize the provider."""
         super().__init__(*args, **kwargs)
         self._shazam: Any = None
+        self._classifier: ClapClassifier | None = None
         self._state: dict[str, _SessionState] = {}
 
     async def handle_async_init(self) -> None:
@@ -171,6 +190,17 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 key=CONF_SHOW_POSITION,
                 type=ConfigEntryType.BOOLEAN,
                 default_value=DEFAULT_SHOW_POSITION,
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_SPEECH,
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_SPEECH,
+                options=(
+                    ConfigValueOption(SPEECH_OFF, title="Off"),
+                    ConfigValueOption("radio_casts", title="Radio and casts"),
+                    ConfigValueOption(SPEECH_ALL, title="Every live input"),
+                ),
                 required=False,
             ),
             ConfigEntry(
@@ -335,6 +365,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 state.sample_width,
             )
         state.recent = deque(state.recent, maxlen=max(1, consensus))
+        wanted = self._speech_wanted(state.streamdetails)
+        if wanted and state.speech is None and not state.speech_disabled:
+            state.speech = self._make_gate(state)
+            state.speech_timings.clear()
+        elif not wanted:
+            state.speech = None
+            state.speech_frozen = False
         state.label = await self._source_label(state.streamdetails)
 
     async def _start_analysis(
@@ -423,6 +460,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             ),
             recent=deque(maxlen=max(1, consensus)),
         )
+        if self._speech_wanted(streamdetails):
+            state.speech = self._make_gate(state)
+            self.logger.debug("Speech detection is on for %s", session_id)
         self._state[session_id] = state
         state.task = self.mass.create_task(self._recognise(session_id, state))
         self.logger.info(
@@ -489,6 +529,10 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         state.ring.write(pcm_chunk)
         for event in state.detector.feed(pcm_chunk):
             self._on_segment_event(session_id, state, event)
+        if state.speech is not None and not state.speech_disabled:
+            state.speech.feed(pcm_chunk)
+            if state.speech.ready and state.speech_task is None:
+                state.speech_task = self.mass.create_task(self._classify_speech(session_id, state))
 
     def _on_segment_event(self, session_id: str, state: _SessionState, event: SegmentEvent) -> None:
         """React to a gap in the input without touching the network."""
@@ -542,6 +586,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         if state is not None:
             state.stopped = True
             self._cancel_request(state)
+            if state.speech_task is not None:
+                state.speech_task.cancel()
+                state.speech_task = None
             if state.task is not None:
                 state.task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -555,6 +602,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         if self._shazam is not None:
             await self._shazam.close()
             self._shazam = None
+        self._classifier = None
         await super().unload(is_removed)
 
     async def _recognise(self, session_id: str, state: _SessionState) -> None:
@@ -572,7 +620,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             state.wake.clear()
             if state.stopped or session_id not in self._state:
                 return
-            wait = self._gap_wait(state)
+            wait = self._wait_before_asking(state)
             if wait is not None:
                 next_due = time.monotonic() + wait
                 continue
@@ -620,13 +668,17 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             await asyncio.wait_for(state.wake.wait(), timeout)
 
     @staticmethod
-    def _gap_wait(state: _SessionState) -> float | None:
+    def _wait_before_asking(state: _SessionState) -> float | None:
         """
         Return how long to wait before asking, when a gap just ended.
 
         Shazam needs a full window, and it must contain only post-gap audio,
         otherwise the answer is still the track that ended.
         """
+        if state.speech_frozen:
+            # An advert or a talk break: nothing to identify, and asking would
+            # only spend a request Shazam throttles.
+            return 1.0
         if state.gap_at is None:
             return None
         missing = state.window - (state.detector.seconds - state.gap_at)
@@ -695,6 +747,93 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         if offset is None or offset < state.settled_offset:
             return quick
         return state.interval
+
+    def _speech_wanted(self, streamdetails: StreamDetails) -> bool:
+        """Return whether CLAP should listen to this source."""
+        mode = str(self.get_config_value(CONF_SPEECH, DEFAULT_SPEECH) or DEFAULT_SPEECH)
+        if mode == SPEECH_OFF:
+            return False
+        if streamdetails.media_type == MediaType.RADIO:
+            return True
+        if mode == SPEECH_ALL:
+            return True
+        domain = str(streamdetails.provider).split("--")[0]
+        return domain in self.CAST_PROVIDERS
+
+    @staticmethod
+    def _make_gate(state: _SessionState) -> SpeechGate:
+        """Build a session buffer for the audio format the source delivers."""
+        return SpeechGate(
+            state.sample_rate,
+            state.channels,
+            state.sample_width,
+            float_samples=state.float_samples,
+        )
+
+    async def _speech_classifier(self) -> ClapClassifier:
+        """Return the shared classifier, loading it on first use."""
+        if self._classifier is None:
+            self._classifier = ClapClassifier()
+        if not self._classifier.loaded:
+            await asyncio.to_thread(self._classifier.load)
+            self.logger.info("Speech detection model loaded")
+        return self._classifier
+
+    async def _classify_speech(self, session_id: str, state: _SessionState) -> None:
+        """Classify one window and act on the transition it causes."""
+        gate = state.speech
+        try:
+            if gate is None or state.stopped:
+                return
+            window = gate.window()
+            started = time.monotonic()
+            classifier = await self._speech_classifier()
+            verdict = await asyncio.to_thread(classifier.classify, window)
+            elapsed = time.monotonic() - started
+        except Exception as err:  # noqa: BLE001 - a model failure must not break the session
+            state.speech_disabled = True
+            state.speech = None
+            self.logger.warning("Speech detection stopped on %s: %s", session_id, err)
+            return
+        finally:
+            state.speech_task = None
+        if state.stopped:
+            return
+        self.logger.log(
+            VERBOSE_LOG_LEVEL,
+            "Speech gate %s: %s (margin %.2f, %.2fs)",
+            session_id,
+            verdict.kind,
+            verdict.margin,
+            elapsed,
+        )
+        self._note_inference(session_id, state, elapsed)
+        transition = gate.update(verdict.kind)
+        if transition == "speech_start":
+            state.speech_frozen = True
+            state.generation += 1
+            self._cancel_request(state)
+            self._fall_back_to_source(session_id, state, "the source started talking")
+        elif transition == "speech_end":
+            state.speech_frozen = False
+            state.wake.set()
+
+    def _note_inference(self, session_id: str, state: _SessionState, elapsed: float) -> None:
+        """Disable speech detection when this host cannot keep up with it."""
+        state.speech_timings.append(elapsed)
+        if len(state.speech_timings) < 5:
+            return
+        ordered = sorted(state.speech_timings)
+        median = ordered[len(ordered) // 2]
+        if median <= self.SLOW_INFERENCE_SECONDS:
+            return
+        state.speech_disabled = True
+        state.speech = None
+        self.logger.warning(
+            "Speech detection disabled on %s: %.1fs per window is too slow for this host",
+            session_id,
+            median,
+        )
 
     def _fall_back_on_misses(self, session_id: str, state: _SessionState) -> None:
         """
