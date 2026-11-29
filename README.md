@@ -41,13 +41,13 @@ only need touching when a source misbehaves are under *Advanced*.
 | Recognise again quickly after a gap | on | normal | wake on the gap instead of waiting out the interval |
 | Fall back when a station matches nothing | on | normal | adverts and talk breaks clear the song and show the station |
 | Audio sent to Shazam | 12 s | advanced | signature window; 12 is the maximum Shazam accepts |
-| Answers that must agree | 2 | advanced | identical answers in a row before a track is reported |
+| Answers that must agree | 1 | advanced | identical answers in a row before a track is reported |
 | Silence gate | −45 dBFS | advanced | quieter windows are skipped |
 | Position after which checks slow down | 45 s | advanced | a confirmed track past this offset is checked at the normal interval only |
 | Gap before the card falls back | 8 s | advanced | a quiet run this long means the record stopped; a track-to-track gap is 4–6 s |
 | Drop that counts as a gap | 15 dB | advanced | how far below the programme the level must fall; a groove gap sits 15–30 dB down |
 | Offset that counts as a track start | 30 s | advanced | after a gap, a match this near the beginning is reported after one answer |
-| Unmatched answers before falling back | 2 | advanced | how many misses in a row it takes |
+| Unmatched answers before falling back | 1 | advanced | how many misses in a row it takes |
 
 ## How it works
 
@@ -93,7 +93,8 @@ so the comparison is relative, not a fixed level.
   window of post-gap audio, instead of sleeping out the rest of the interval. After a
   gap, one answer is enough when the match lies within the first 30 s of the track:
   that is a record that just began. A needle dropped in the middle of a track still
-  needs the usual two agreeing answers, because nothing about it says a track started.
+  needs the usual agreement (one by default), because nothing about it says a track
+  started.
 
 The fallback needs the source name, so it is off when *Show the source name* is off.
 
@@ -111,8 +112,8 @@ or the compressor instead. What is left is the recognition itself, which is reli
 exactly when it matters: during an advert or a talk break, Shazam has nothing to say.
 
 The cost is latency: the card clears on the first unmatched answer, so up to one
-interval after the break starts. Set *Unmatched answers before falling back* to 1 to
-react sooner, at the risk of clearing on a song Shazam merely missed.
+interval after the break starts. Raise *Unmatched answers before falling back* to 2 to
+wait for a second opinion, at the cost of an interval.
 
 ### How often it asks
 
@@ -120,9 +121,9 @@ Two things keep a track change from taking two full intervals.
 
 **A change is not a vote.** When an answer names a different track and matched within
 the first 30 s of it, that is a track that just started, not a second opinion: it is
-reported at once instead of waiting for a second answer to agree. Two agreeing answers
-are still required for a *new* identification — at the start of a session, after an
-advert, or for a track joined in the middle.
+reported at once. With *Answers that must agree* at its default of one, a fresh
+identification is also reported on the first answer; raise it to two to get the second
+opinion back.
 
 **The interval varies.** A request goes out every **12 s** while the answer is
 unsettled — the first answer of a track, an answer that matched nothing, or a match

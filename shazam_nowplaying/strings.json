@@ -42,7 +42,7 @@
     },
     "consensus": {
       "label": "Answers that must agree",
-      "description": "How many identical answers in a row report a track. Two rejects most false matches from surface noise on a worn record; one reacts faster."
+      "description": "How many identical answers in a row report a track. One reports the first answer and reacts fastest; two costs an interval but rejects a false match or a song Shazam knows only from one window."
     },
     "silence_dbfs": {
       "label": "Silence gate",
@@ -62,7 +62,7 @@
     },
     "radio_talk_after_misses": {
       "label": "Unmatched answers before falling back",
-      "description": "How many answers in a row must match nothing before the card goes back to the station. One reacts on the first miss; two is less likely to clear on a song Shazam merely missed."
+      "description": "How many answers in a row must match nothing before the card goes back to the station. One clears on the first miss; two waits for a second opinion before clearing, and therefore takes an interval longer."
     }
   }
 }

@@ -16,6 +16,12 @@
   within its first 30 s, it is reported immediately instead of waiting for a second
   agreeing answer. On a station that segues songs with a jingle instead of silence,
   a change now lands in about 12–25 s rather than up to 50.
+- **One answer is enough by default.** *Answers that must agree* and *Unmatched answers
+  before falling back* both default to 1; raise either for a second opinion.
+- **Settings no longer stop recognition.** The inherited `update_config` reloads the
+  provider on any change, which ends the analysis session and leaves the source
+  unrecognised until it is restarted; the settings are now applied to the running
+  session in place.
 - **Radio talk and adverts.** When two answers in a row match nothing, the card returns
   to the station name; the next match restores the song after a single answer.
 - New settings: *Gap before the card falls back* (8 s), *Drop that counts as a gap*

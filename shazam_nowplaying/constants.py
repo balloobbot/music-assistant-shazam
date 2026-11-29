@@ -42,7 +42,8 @@ MIN_SILENCE_DBFS: Final[int] = -80
 MAX_SILENCE_DBFS: Final[int] = 0
 
 # How many identical answers in a row decide that a track is really playing.
-DEFAULT_CONSENSUS: Final[int] = 2
+# One reports the first answer; two costs an interval but rejects a false match.
+DEFAULT_CONSENSUS: Final[int] = 1
 MIN_CONSENSUS: Final[int] = 1
 MAX_CONSENSUS: Final[int] = 5
 
@@ -94,7 +95,7 @@ MAX_SETTLED_OFFSET: Final[int] = 300
 # music Shazam does not know. The previous title is wrong in every case, so the
 # card goes back to the station after this many answers in a row.
 DEFAULT_TALK_FALLBACK: Final[bool] = True
-DEFAULT_TALK_MISSES: Final[int] = 2
+DEFAULT_TALK_MISSES: Final[int] = 1
 MIN_TALK_MISSES: Final[int] = 1
 MAX_TALK_MISSES: Final[int] = 5
 

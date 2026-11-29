@@ -214,11 +214,12 @@ async def test_silence_is_never_sent() -> None:
     await provider.cancel(session_id)
 
 
-async def test_one_answer_is_not_enough() -> None:
-    """The default consensus asks for two agreeing answers."""
+async def test_two_answers_can_be_required() -> None:
+    """With consensus raised to two, one answer is not enough."""
     mass = FakeMass()
     provider = _provider(mass)
     shazam = FakeShazam()
+    _set_config(provider, consensus=2)
     provider._shazam = shazam
     session_id = "session-3"
 
@@ -425,6 +426,7 @@ async def test_a_gap_relocks_on_one_answer() -> None:
     provider = _provider(mass)
     shazam = FakeShazam(ANSWER_AT_START)
     provider._shazam = shazam
+    _set_config(provider, consensus=2)
     session_id = "gap-relock"
 
     assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
@@ -448,6 +450,7 @@ async def test_a_mid_track_match_after_a_gap_still_needs_two() -> None:
     mass = FakeMass()
     provider = _provider(mass)
     shazam = FakeShazam()
+    _set_config(provider, consensus=2)
     provider._shazam = shazam
     session_id = "gap-skipped"
 
@@ -521,6 +524,32 @@ async def test_the_talk_fallback_can_be_switched_off() -> None:
     await asyncio.sleep(0.3)
 
     assert len(mass.shown) == 1
+    await provider.cancel(session_id)
+
+
+async def test_settings_apply_without_dropping_the_session() -> None:
+    """Saving settings must not end recognition: MA does not re-attach a playing source."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    session_id = "settings"
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    _set_config(provider, interval=40, fast_interval=9)
+    config = ProviderConfig(
+        type=ProviderType.AUDIO_ANALYSIS,
+        domain="shazam_nowplaying",
+        instance_id="shazam_nowplaying--test",
+        values={},
+    )
+    await provider.update_config(config, {"values/interval"})
+
+    state = provider._state[session_id]
+    assert state.interval == 40.0
+    assert state.fast_interval == 9.0
     await provider.cancel(session_id)
 
 

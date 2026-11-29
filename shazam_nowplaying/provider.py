@@ -20,7 +20,7 @@ from music_assistant_models.config_entries import ConfigEntry
 from music_assistant_models.enums import ConfigEntryType, MediaType
 from music_assistant_models.streamdetails import StreamMetadata
 
-from music_assistant.constants import VERBOSE_LOG_LEVEL
+from music_assistant.constants import CONF_LOG_LEVEL, VERBOSE_LOG_LEVEL
 from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
 
 from .constants import (
@@ -82,6 +82,7 @@ from .recognizer import PcmRing, Recognition, downconvert_to_s16, identify, pcm_
 from .segmenter import GapDetector, SegmentEvent, SegmentEventKind
 
 if TYPE_CHECKING:
+    from music_assistant_models.config_entries import ProviderConfig
     from music_assistant_models.media_items import AudioFormat
     from music_assistant_models.streamdetails import StreamDetails
 
@@ -102,6 +103,7 @@ class _SessionState:
     label: str | None
     silence_dbfs: float
     show_position: bool
+    streamdetails: StreamDetails
     detector: GapDetector
     fast_relock: bool
     fast_relock_offset: float
@@ -263,6 +265,78 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             ),
         )
 
+    async def update_config(self, config: ProviderConfig, changed_keys: set[str]) -> None:
+        """
+        Apply new settings to the sessions that are already running.
+
+        The base class reloads the provider whenever a value changes. That ends
+        every analysis session, and Music Assistant does not attach a source that
+        is already playing to the reloaded instance — recognition then stops
+        until the source is restarted. Everything here is read per session, so
+        the values are applied in place instead.
+        """
+        self.config = config
+        if f"values/{CONF_LOG_LEVEL}" in changed_keys or "name" in changed_keys:
+            self._set_log_level_from_config(config)
+        radio_enabled = bool(self.get_config_value(CONF_RADIO, DEFAULT_RADIO))
+        for session_id, state in list(self._state.items()):
+            if state.radio and not radio_enabled:
+                await self.cancel(session_id)
+                continue
+            await self._apply_config(state)
+        self.logger.info("Applied the new settings to %d running session(s)", len(self._state))
+
+    async def _apply_config(self, state: _SessionState) -> None:
+        """Re-read every setting for one running session."""
+        consensus = int(self.get_config_value(CONF_CONSENSUS, DEFAULT_CONSENSUS) or 1)
+        interval = float(self.get_config_value(CONF_INTERVAL, DEFAULT_INTERVAL) or DEFAULT_INTERVAL)
+        state.interval = interval
+        state.fast_interval = min(
+            float(self.get_config_value(CONF_FAST_INTERVAL, DEFAULT_FAST_INTERVAL)),
+            interval,
+        )
+        state.settled_offset = float(
+            self.get_config_value(CONF_SETTLED_OFFSET, DEFAULT_SETTLED_OFFSET)
+        )
+        state.silence_dbfs = float(
+            self.get_config_value(CONF_SILENCE, DEFAULT_SILENCE_DBFS) or DEFAULT_SILENCE_DBFS
+        )
+        state.show_position = bool(self.get_config_value(CONF_SHOW_POSITION, DEFAULT_SHOW_POSITION))
+        state.fast_relock = bool(self.get_config_value(CONF_FAST_RELOCK, DEFAULT_FAST_RELOCK))
+        state.fast_relock_offset = float(
+            self.get_config_value(CONF_FAST_RELOCK_OFFSET, DEFAULT_FAST_RELOCK_OFFSET)
+        )
+        state.talk_fallback = bool(self.get_config_value(CONF_TALK_FALLBACK, DEFAULT_TALK_FALLBACK))
+        state.talk_after_misses = int(
+            self.get_config_value(CONF_TALK_MISSES, DEFAULT_TALK_MISSES) or DEFAULT_TALK_MISSES
+        )
+        state.detector = GapDetector(
+            state.sample_rate,
+            state.channels,
+            state.sample_width,
+            float_samples=state.float_samples,
+            drop_db=float(self.get_config_value(CONF_GAP_DROP, DEFAULT_GAP_DROP_DB)),
+            long_gap_seconds=float(
+                self.get_config_value(CONF_GAP_RESET, DEFAULT_GAP_RESET_SECONDS)
+            ),
+        )
+        window = float(
+            min(
+                self.get_config_value(CONF_WINDOW, DEFAULT_WINDOW) or DEFAULT_WINDOW,
+                MAX_WINDOW,
+            )
+        )
+        if window != state.window:
+            state.window = window
+            state.ring = PcmRing.for_format(
+                state.sample_rate,
+                state.channels,
+                window + RING_SLACK_SECONDS,
+                state.sample_width,
+            )
+        state.recent = deque(state.recent, maxlen=max(1, consensus))
+        state.label = await self._source_label(state.streamdetails)
+
     async def _start_analysis(
         self,
         session_id: str,
@@ -329,6 +403,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 self.get_config_value(CONF_SILENCE, DEFAULT_SILENCE_DBFS) or DEFAULT_SILENCE_DBFS
             ),
             show_position=bool(self.get_config_value(CONF_SHOW_POSITION, DEFAULT_SHOW_POSITION)),
+            streamdetails=streamdetails,
             detector=GapDetector(
                 int(audio_format.sample_rate),
                 int(audio_format.channels),
