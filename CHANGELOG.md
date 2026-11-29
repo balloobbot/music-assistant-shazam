@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — 2026-11-29
+
+- Say plainly, in the radio setting and the README, that a station which announces any
+  title is left alone — including one that repeats its own name, where Music Assistant
+  shows that name instead of a recognised track. No behaviour change.
+
 ## 0.3.0 — 2026-11-29
 
 - **Speech detection with CLAP.** A two-second window is embedded with

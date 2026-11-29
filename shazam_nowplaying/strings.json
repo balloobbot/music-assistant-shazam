@@ -10,7 +10,7 @@
     },
     "radio": {
       "label": "Also recognise radio stations",
-      "description": "Recognise what a radio station plays when the station sends no metadata of its own. Stations that report their own titles are left alone."
+      "description": "Recognise what a radio station plays when the station sends no titles of its own. A station that sends any title is left alone, even one that never changes such as its own name: Music Assistant shows the station's metadata instead, and a recognised track cannot override it. If a station's card only ever shows the station name, that is why."
     },
     "show_position": {
       "label": "Show the position in the track",

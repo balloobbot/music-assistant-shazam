@@ -34,7 +34,7 @@ only need touching when a source misbehaves are under *Advanced*.
 | Option | Default | Where | Meaning |
 | :-- | :-- | :-- | :-- |
 | Show the source name | on | normal | append the station or input to the album line; also what the fallback shows |
-| Also recognise radio stations | on | normal | stations that send their own metadata are left alone |
+| Also recognise radio stations | on | normal | stations that send their own metadata are left alone, even a static station name |
 | Show the position in the track | off | normal | report the matched offset as progress |
 | Recognition interval | 25 s | normal | time between requests once a track is settled |
 | Quick check interval | 6 s | normal | time between requests while an answer is unsettled |
@@ -146,6 +146,15 @@ broadcast adverts sit under music beds and win on their own merit only narrowly.
 On vinyl the same gate calls music with margins around −0.2 but wobbles for 2–6 s at
 track boundaries, so a live input needs **8 s** of speech before the card reacts
 (radio needs 3 s), and the feature is off for turntables by default.
+
+### Stations that announce their own titles
+
+The provider only works on stations that send nothing. Music Assistant treats any stream
+metadata as the station describing itself, and a recognised track cannot override it — so
+a station that broadcasts a single unchanging string (its own name is the common case) is
+left alone and its card shows that string. That is a limitation of Music Assistant, not of
+the recognition: if a station's card only ever shows the station name, the station is
+announcing it. Radio Żak (`ra.man.lodz.pl`) is an example — one title, never updated.
 
 ### How often it asks
 
