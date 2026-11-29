@@ -1,4 +1,4 @@
-# ruff: noqa: T201, INP001, S603
+# ruff: noqa: T201, PLC0415, INP001, S603
 """
 Cut windows out of a real audio file and ask Shazam what they are.
 

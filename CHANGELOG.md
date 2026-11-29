@@ -17,6 +17,9 @@
   back* (2).
 - Settings are grouped into normal and advanced, and every description states the
   default and when to change it.
+- Logging follows Music Assistant's levels, including *verbose*: track changes and
+  fallbacks at info, gap and re-lock detail at debug, and one line per request (level,
+  answer, time) at verbose.
 - `tools/segmenter_eval.py` scores a recording offline with the same detector the
   provider runs.
 - `tools/livecheck.py` and `tools/container_test.sh` work again after the repository

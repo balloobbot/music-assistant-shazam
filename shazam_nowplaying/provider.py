@@ -20,6 +20,7 @@ from music_assistant_models.config_entries import ConfigEntry
 from music_assistant_models.enums import ConfigEntryType, MediaType
 from music_assistant_models.streamdetails import StreamMetadata
 
+from music_assistant.constants import VERBOSE_LOG_LEVEL
 from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
 
 from .constants import (
@@ -325,6 +326,15 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             state.sample_rate,
             state.channels,
         )
+        self.logger.log(
+            VERBOSE_LOG_LEVEL,
+            "Gaps: %.0f dB below the programme, %.0fs to fall back; "
+            "fast re-lock %s within %.0fs of a track start",
+            gap_drop,
+            reset_gap,
+            "on" if state.fast_relock else "off",
+            fast_offset,
+        )
         return True
 
     async def _source_label(self, streamdetails: StreamDetails) -> str | None:
@@ -471,6 +481,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 self.logger.debug("Skipping %s: %.1f dBFS is below the gate", session_id, level)
                 next_due = time.monotonic() + state.interval
                 continue
+            self.logger.log(
+                VERBOSE_LOG_LEVEL,
+                "Asking Shazam about the last %.0fs of %s (%.1f dBFS)",
+                state.window,
+                session_id,
+                level,
+            )
             asked, result = await self._ask(state, sample)
             next_due = time.monotonic() + state.interval
             if not asked:
@@ -519,6 +536,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         about the audio before the gap.
         """
         generation = state.generation
+        started = time.monotonic()
         state.request = asyncio.create_task(
             identify(self._shazam, sample, state.sample_rate, state.channels)
         )
@@ -536,6 +554,12 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             return False, None
         finally:
             state.request = None
+        self.logger.log(
+            VERBOSE_LOG_LEVEL,
+            "Shazam answered %s in %.2fs",
+            "nothing" if result is None else f"{result.artist} - {result.title}",
+            time.monotonic() - started,
+        )
         return state.generation == generation, result
 
     def _fall_back_on_misses(self, session_id: str, state: _SessionState) -> None:

@@ -112,6 +112,22 @@ The cost is latency: the card clears on the first unmatched answer, so up to one
 interval after the break starts. Set *Unmatched answers before falling back* to 1 to
 react sooner, at the risk of clearing on a song Shazam merely missed.
 
+### Logging
+
+The provider logs through Music Assistant and uses its levels, including *verbose*,
+which is one step below debug. Set the provider's own level under
+*Settings → Providers → Shazam Now Playing → Log level*, or leave it on *Global* to
+follow the server.
+
+| Level | What appears |
+| :-- | :-- |
+| info | a session starting, each recognised track, every fallback to the source |
+| debug | gap starts and ends, re-locks, answers that matched nothing |
+| verbose | one line per request: the window's level, and what Shazam answered and how long it took |
+
+Verbose is the level to use when a source behaves oddly: it shows whether requests are
+being made, how loud the window was, and whether an answer was empty or throttled.
+
 ## What was measured (2026-11-28)
 
 | Case | Result |
