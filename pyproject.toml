@@ -145,3 +145,6 @@ known-first-party = ["music_assistant", "shazam_nowplaying"]
 
 [tool.codespell]
 skip = "uv.lock,LICENSE,*/translations/*"
+# The band Creedence Clearwater Revival is spelled that way, and the tests use its
+# catalogue variant as a worked example of one recording under two entries.
+ignore-words-list = "creedence"
