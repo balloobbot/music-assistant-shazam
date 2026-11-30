@@ -170,6 +170,13 @@ provider and shared, and each session only holds a three-second buffer (well und
 megabyte), so two or three stations add CPU, not gigabytes. Music Assistant itself is
 the rest of the figure — roughly 0.8 GB before the model is loaded.
 
+Every request at *verbose* level logs the window's level, **peak** and **clipped-sample
+share** — `(-21.4 dBFS, peak -3.2, 0.00% clipped)` — and the same values appear in the
+provider's diagnostics for each running session, together with the misses in a row and
+whether the card is showing the source name. A peak of 0 dBFS with a non-zero share is a
+capture being driven too hard: the music sounds fine, but the level carries no dynamics
+and gap detection cannot work.
+
 Before the model is loaded, the provider checks how much memory it may still use — the
 container's cgroup limit and the host's available memory, whichever is smaller. Below
 about **1.2 GB** it logs a warning and leaves speech detection off for that session, so

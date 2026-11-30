@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3 — 2026-11-30
+
+- Log the window's **peak and clipped-sample share** at verbose level, and include them in
+  the flat-input warning, so a capture that is being driven too hard is named rather than
+  guessed at.
+- Expose the same figures in the provider's **diagnostics** per session: level, peak,
+  clipped share, misses in a row and whether the card shows the source name.
+
 ## 0.3.2 — 2026-11-30
 
 - **Run-out and idle inputs clear the card.** A live input that matches nothing three

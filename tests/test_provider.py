@@ -637,6 +637,41 @@ def test_a_flat_input_is_recognised() -> None:
     assert provider._is_flat(deque([-6.0, -12.0], maxlen=2)) is False
 
 
+async def test_diagnostics_report_the_input_health() -> None:
+    """The provider exposes level, peak and clipped share for each session."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    session_id = "diag"
+
+    assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+
+    diagnostics = await provider.get_diagnostics()
+    session = diagnostics["sessions"][session_id]
+    assert session["peak_dbfs"] > -20
+    assert session["clipped_share"] == 0.0
+    assert session["showing_source_name"] is False
+    await provider.cancel(session_id)
+
+
+def test_peak_and_clip_are_measured() -> None:
+    """A signal pinned at full scale is reported as clipped."""
+    provider = _provider()
+
+    quiet = struct.pack("<h", 1000) * 480
+    peak, clipped = provider._peak_and_clip(quiet)
+    assert peak < -20
+    assert clipped == 0.0
+
+    loud = struct.pack("<h", 32767) * 480
+    peak, clipped = provider._peak_and_clip(loud)
+    assert peak > -0.1
+    assert clipped == 1.0
+
+
 def test_an_unsettled_answer_is_checked_again_quickly() -> None:
     """Quick polls while a track is new or unresolved, normal once it is settled."""
     provider = _provider()

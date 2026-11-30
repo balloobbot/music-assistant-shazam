@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -139,6 +140,9 @@ class _SessionState:
     live_fallback: bool = True
     levels: deque[float] = field(default_factory=lambda: deque(maxlen=10))
     last_flat_warning: float = 0.0
+    last_level: float | None = None
+    last_peak: float = -120.0
+    last_clip: float = 0.0
     misses: int = 0
     relock_single: bool = False
     # Speech detection: the gate buffers audio, the task classifies one window
@@ -313,6 +317,32 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 advanced=True,
             ),
         )
+
+    async def get_diagnostics(self) -> dict[str, Any]:
+        """
+        Return the input health of every running session.
+
+        The peak and the share of samples at full scale are what tell a clipped
+        capture from a quiet one: a peak of 0 dBFS with a non-zero share means the
+        source is being driven too hard, however good the music sounds.
+        """
+        return {
+            "speech_model_loaded": bool(self._classifier and self._classifier.loaded),
+            "sessions": {
+                session_id: {
+                    "source": str(state.streamdetails.provider),
+                    "label": state.label,
+                    "level_dbfs": None if state.last_level is None else round(state.last_level, 1),
+                    "peak_dbfs": round(state.last_peak, 1),
+                    "clipped_share": round(state.last_clip, 4),
+                    "misses_in_a_row": state.misses,
+                    "showing_source_name": state.reported is None,
+                    "speech_frozen": state.speech_frozen,
+                    "speech_disabled": state.speech_disabled,
+                }
+                for session_id, state in self._state.items()
+            },
+        }
 
     async def update_config(self, config: ProviderConfig, changed_keys: set[str]) -> None:
         """
@@ -658,13 +688,19 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 self.logger.debug("Skipping %s: %.1f dBFS is below the gate", session_id, level)
                 next_due = time.monotonic() + state.interval
                 continue
-            self._note_level(state, level)
+            peak_dbfs, clipped = self._peak_and_clip(sample)
+            state.last_level = level
+            state.last_peak = peak_dbfs
+            state.last_clip = clipped
+            self._note_level(state, level, peak_dbfs, clipped)
             self.logger.log(
                 VERBOSE_LOG_LEVEL,
-                "Asking Shazam about the last %.0fs of %s (%.1f dBFS)",
+                "Asking Shazam about the last %.0fs of %s (%.1f dBFS, peak %.1f, %.2f%% clipped)",
                 state.window,
                 session_id,
                 level,
+                peak_dbfs,
+                clipped * 100.0,
             )
             asked, result = await self._ask(state, sample)
             if not asked:
@@ -882,13 +918,34 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         )
 
     @staticmethod
+    def _peak_and_clip(sample: bytes) -> tuple[float, float]:
+        """
+        Return the peak in dBFS and the share of samples sitting at full scale.
+
+        A peak of 0 dBFS with a non-zero clip share is the signature of an ADC
+        that is being driven too hard: the waveform is squared off before it ever
+        reaches the server, and no digital gain can bring the dynamics back.
+        """
+        import numpy as np  # noqa: PLC0415 - the provider already runs with numpy
+
+        samples = np.frombuffer(sample, dtype="<i2")
+        if samples.size == 0:
+            return -120.0, 0.0
+        peak = int(np.abs(samples).max()) / 32768.0
+        clipped = float(np.count_nonzero(np.abs(samples) >= 32760)) / samples.size
+        peak_dbfs = 20.0 * math.log10(peak) if peak > 0 else -120.0
+        return peak_dbfs, clipped
+
+    @staticmethod
     def _is_flat(levels: deque[float]) -> bool:
         """Return whether a full window of levels never moves by even 1 dB."""
         if len(levels) < (levels.maxlen or 10):
             return False
         return (max(levels) - min(levels)) < 1.0
 
-    def _note_level(self, state: _SessionState, level: float) -> None:
+    def _note_level(
+        self, state: _SessionState, level: float, peak_dbfs: float, clipped: float
+    ) -> None:
         """
         Warn, at most every five minutes, when the input never changes level.
 
@@ -904,10 +961,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             return
         state.last_flat_warning = now
         self.logger.warning(
-            "The input stays at %.1f dBFS with %.1f dB of variation or less: it may be "
-            "clipped or humming, which hides gaps. Check the capture gain.",
+            "The input stays at %.1f dBFS with %.1f dB of variation or less "
+            "(peak %.1f dBFS, %.2f%% of samples at full scale): it may be clipped or "
+            "humming, which hides gaps. Check the capture gain.",
             level,
             spread,
+            peak_dbfs,
+            clipped * 100.0,
         )
 
     def _fall_back_on_misses(self, session_id: str, state: _SessionState) -> None:
