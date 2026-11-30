@@ -652,7 +652,8 @@ async def test_diagnostics_report_the_input_health() -> None:
     diagnostics = await provider.get_diagnostics()
     session = diagnostics["sessions"][session_id]
     assert session["peak_dbfs"] > -20
-    assert session["dc_dbfs"] < -20
+    # the synthetic tone is a constant level, so its mean is the tone itself
+    assert session["dc_dbfs"] > -10
     assert session["clipped_share"] == 0.0
     assert session["showing_source_name"] is False
     await provider.cancel(session_id)
