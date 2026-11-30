@@ -72,6 +72,10 @@
         "radio_casts": "Radio and casts",
         "all": "Every live input"
       }
+    },
+    "live_no_match_fallback": {
+      "label": "Show the input name when nothing matches",
+      "description": "A record that has ended sits in the run-out groove, which never matches anything. After three answers in a row that match nothing, the card goes back to the input name and the next match brings a track back. It also covers an input with nothing playing and music Shazam does not know."
     }
   }
 }

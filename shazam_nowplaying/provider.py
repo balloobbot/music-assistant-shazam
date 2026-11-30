@@ -31,6 +31,7 @@ from .constants import (
     CONF_GAP_DROP,
     CONF_GAP_RESET,
     CONF_INTERVAL,
+    CONF_LIVE_FALLBACK,
     CONF_RADIO,
     CONF_SETTLED_OFFSET,
     CONF_SHOW_POSITION,
@@ -47,6 +48,7 @@ from .constants import (
     DEFAULT_GAP_DROP_DB,
     DEFAULT_GAP_RESET_SECONDS,
     DEFAULT_INTERVAL,
+    DEFAULT_LIVE_FALLBACK,
     DEFAULT_RADIO,
     DEFAULT_SETTLED_OFFSET,
     DEFAULT_SHOW_POSITION,
@@ -56,6 +58,7 @@ from .constants import (
     DEFAULT_TALK_FALLBACK,
     DEFAULT_TALK_MISSES,
     DEFAULT_WINDOW,
+    LIVE_MISSES,
     MAX_CONSENSUS,
     MAX_FAST_INTERVAL,
     MAX_FAST_RELOCK_OFFSET,
@@ -133,6 +136,9 @@ class _SessionState:
     radio: bool = False
     talk_fallback: bool = False
     talk_after_misses: int = 2
+    live_fallback: bool = True
+    levels: deque[float] = field(default_factory=lambda: deque(maxlen=10))
+    last_flat_warning: float = 0.0
     misses: int = 0
     relock_single: bool = False
     # Speech detection: the gate buffers audio, the task classifies one window
@@ -291,6 +297,12 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 range=(MIN_FAST_RELOCK_OFFSET, MAX_FAST_RELOCK_OFFSET),
                 required=False,
                 advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_LIVE_FALLBACK,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_LIVE_FALLBACK,
+                required=False,
             ),
             ConfigEntry(
                 key=CONF_TALK_MISSES,
@@ -464,6 +476,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             settled_offset=settled_offset,
             radio=streamdetails.media_type == MediaType.RADIO,
             talk_fallback=bool(self.get_config_value(CONF_TALK_FALLBACK, DEFAULT_TALK_FALLBACK)),
+            live_fallback=bool(self.get_config_value(CONF_LIVE_FALLBACK, DEFAULT_LIVE_FALLBACK)),
             talk_after_misses=int(
                 self.get_config_value(CONF_TALK_MISSES, DEFAULT_TALK_MISSES) or DEFAULT_TALK_MISSES
             ),
@@ -645,6 +658,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 self.logger.debug("Skipping %s: %.1f dBFS is below the gate", session_id, level)
                 next_due = time.monotonic() + state.interval
                 continue
+            self._note_level(state, level)
             self.logger.log(
                 VERBOSE_LOG_LEVEL,
                 "Asking Shazam about the last %.0fs of %s (%.1f dBFS)",
@@ -867,18 +881,45 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             median,
         )
 
+    def _note_level(self, state: _SessionState, level: float) -> None:
+        """
+        Warn, at most every five minutes, when the input never changes level.
+
+        A clipped capture or a loud hum pins the RMS, which leaves the gap
+        detector nothing to measure and hides a run-out completely.
+        """
+        state.levels.append(level)
+        if len(state.levels) < (state.levels.maxlen or 1):
+            return
+        spread = max(state.levels) - min(state.levels)
+        if spread >= 1.0 or state.misses < 2:
+            return
+        now = time.monotonic()
+        if now - state.last_flat_warning < 300.0:
+            return
+        state.last_flat_warning = now
+        self.logger.warning(
+            "The input stays at %.1f dBFS with %.1f dB of variation or less: it may be "
+            "clipped or humming, which hides gaps. Check the capture gain.",
+            level,
+            spread,
+        )
+
     def _fall_back_on_misses(self, session_id: str, state: _SessionState) -> None:
         """
-        Show the station again when nothing in the audio matches.
+        Show the source again when nothing in the audio matches.
 
-        A station that matches nothing is playing an advert, a talk break, or
-        music Shazam does not know. The previous title is wrong in all three
-        cases, so the card goes back to the station and the next match restores
-        it after a single answer.
+        A station that matches nothing is playing an advert, a talk break or
+        music Shazam does not know; a turntable in its run-out matches nothing
+        either way. The previous title is wrong in all of these, so the card goes
+        back to the source name and the next match restores it after one answer.
         """
-        if not state.radio or not state.talk_fallback or state.reported is None:
+        if state.reported is None:
             return
-        if state.misses < state.talk_after_misses:
+        if state.radio:
+            if not state.talk_fallback or state.misses < state.talk_after_misses:
+                return
+        elif not state.live_fallback or state.misses < LIVE_MISSES:
             return
         self._fall_back_to_source(
             session_id, state, f"nothing matched in {state.misses} attempts in a row"

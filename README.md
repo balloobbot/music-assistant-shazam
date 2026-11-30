@@ -39,6 +39,7 @@ only need touching when a source misbehaves are under *Advanced*.
 | Recognition interval | 25 s | normal | time between requests once a track is settled |
 | Quick check interval | 6 s | normal | time between requests while an answer is unsettled |
 | Recognise again quickly after a gap | on | normal | wake on the gap instead of waiting out the interval |
+| Show the input name when nothing matches | on | normal | a run-out or an idle input clears the card after three misses |
 | Detect speech with CLAP | radio and casts | normal | speech clears the card and pauses requests during adverts and links |
 | Fall back when a station matches nothing | on | normal | adverts and talk breaks clear the song and show the station |
 | Audio sent to Shazam | 12 s | advanced | signature window; 12 is the maximum Shazam accepts |
@@ -90,6 +91,10 @@ so the comparison is relative, not a fixed level.
   merely goes quiet keeps its card, because clearing it would be worse than showing the
   previous title a little longer. Music Assistant shows a report until it is replaced,
   so the fallback is a report of the source name, not a withdrawal.
+- **Nothing matching is also a run-out.** A stylus sitting in the run-out groove, or an
+  input with nothing on it, matches nothing however long you wait. After three answers
+  in a row that match nothing the card goes back to the input name — which covers the
+  run-out even when the level gives nothing away.
 - Either way the recogniser **wakes on the gap** and waits only for one full 12 s
   window of post-gap audio, instead of sleeping out the rest of the interval. After a
   gap, one answer is enough when the match lies within the first 30 s of the track:

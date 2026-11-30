@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.2 — 2026-11-30
+
+- **Run-out and idle inputs clear the card.** A live input that matches nothing three
+  times in a row now falls back to its own name, the same way a radio station does —
+  which catches a record that has ended even when the groove's level never drops.
+  Setting: *Show the input name when nothing matches*, on by default.
+- **Flat-input warning.** If the level of the audio being sent to Shazam varies by less
+  than 1 dB across ten windows and nothing is matching, the provider logs that the input
+  may be clipped or humming and that gaps cannot be detected — the diagnosis for a line
+  in with too much gain.
+
 ## 0.3.1 — 2026-11-29
 
 - Say plainly, in the radio setting and the README, that a station which announces any

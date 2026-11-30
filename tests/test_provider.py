@@ -599,6 +599,46 @@ async def test_speech_detection_starts_when_memory_is_plenty(monkeypatch: Any) -
     await provider.cancel(session_id)
 
 
+async def test_a_live_input_that_matches_nothing_shows_its_name() -> None:
+    """A stylus in the run-out matches nothing; three misses clear the card."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = SequenceShazam([ANSWER, None, None, None])
+    source = SimpleNamespace(item_id="turntable", name="Line-in", owner_player_id=None)
+
+    class _SourceProvider:
+        async def get_audio_sources(self) -> list[SimpleNamespace]:
+            """Return the one input the plugin exposes."""
+            return [source]
+
+    mass.get_provider = lambda _provider_id: _SourceProvider()
+    mass.players = SimpleNamespace(
+        get_audio_source_name=lambda _source, _pid: "Line-in (Turntable Pi)"
+    )
+    session_id = "run-out"
+
+    assert await provider.start_analysis(session_id, _streamdetails(), PCM) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+    assert mass.shown[-1][1].title == "Wódeczka"
+
+    await _wait_for(lambda: len(mass.shown) == 2)
+    assert mass.shown[-1][1].title == "Line-in (Turntable Pi)"
+    await provider.cancel(session_id)
+
+
+def test_a_flat_input_is_warned_about() -> None:
+    """A level that never moves is the signature of a clipped or humming input."""
+    provider = _provider()
+    state: Any = SimpleNamespace(levels=deque(maxlen=10), misses=2, last_flat_warning=0.0)
+
+    for _ in range(10):
+        provider._note_level(state, -6.0)
+
+    assert state.last_flat_warning > 0
+
+
 def test_an_unsettled_answer_is_checked_again_quickly() -> None:
     """Quick polls while a track is new or unresolved, normal once it is settled."""
     provider = _provider()
