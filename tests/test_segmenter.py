@@ -9,6 +9,7 @@ import pytest
 
 from shazam_nowplaying.segmenter import (
     GapDetector,
+    SegmentEvent,
     SegmentEventKind,
     frame_dbfs,
 )
@@ -167,7 +168,7 @@ def test_a_runout_only_eighteen_db_down_still_reads_as_the_end() -> None:
     quiet = struct.pack("<h", 1500) * (samples * channels)  # ~18 dB down
 
     detector = GapDetector(rate, channels, long_gap_seconds=2.0, deep_gap_db=15.0)
-    events = []
+    events: list[SegmentEvent] = []
     for _ in range(40):
         events.extend(detector.feed(loud))
     for _ in range(40):
@@ -188,7 +189,7 @@ def test_a_louder_track_wakes_the_caller_without_a_gap() -> None:
     detector = GapDetector(rate, channels)
     for _ in range(60):
         detector.feed(quiet)
-    events = []
+    events: list[SegmentEvent] = []
     for _ in range(8):
         events.extend(detector.feed(loud))
 
@@ -206,7 +207,7 @@ def test_a_pop_in_a_silent_groove_is_not_a_new_track() -> None:
     detector = GapDetector(rate, channels)
     for _ in range(40):
         detector.feed(silence)
-    events = []
+    events: list[SegmentEvent] = []
     events.extend(detector.feed(pop))  # a single frame, not programme
     for _ in range(20):
         events.extend(detector.feed(swell))
@@ -223,7 +224,7 @@ def test_crackle_in_a_runout_does_not_close_the_gap() -> None:
     crackle = struct.pack("<h", 4000) * (samples * channels)  # a single loud frame
 
     detector = GapDetector(rate, channels, long_gap_seconds=1.0, deep_gap_db=15.0)
-    events = []
+    events: list[SegmentEvent] = []
     for _ in range(40):
         events.extend(detector.feed(music))
     for index in range(40):

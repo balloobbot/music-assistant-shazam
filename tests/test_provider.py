@@ -672,7 +672,7 @@ async def test_speech_detection_starts_when_memory_is_plenty(monkeypatch: Any) -
     assert state.speech is None, "CLAP must not load before the station is accepted"
 
     provider._enable_speech(session_id, state)
-    assert state.speech is not None
+    assert cast("Any", state).speech is not None
     await provider.cancel(session_id)
 
 
@@ -982,6 +982,6 @@ async def test_speech_detection_is_not_built_until_a_report_is_accepted() -> Non
     state = prov._state["castle"]
     assert state.speech is None
 
-    prov._has_memory_for_speech = lambda _session: True  # type: ignore[method-assign]
+    cast("Any", prov)._has_memory_for_speech = lambda _session: True
     prov._enable_speech("castle", state)
     assert state.speech is not None

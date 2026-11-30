@@ -1175,9 +1175,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         else:
             lengths = sorted(
                 {
-                    float(track.duration)
+                    float(duration)
                     for track in (found.tracks or [])
-                    if track.duration and float(track.duration) > 1.0
+                    if (duration := getattr(track, "duration", None)) and float(duration) > 1.0
                 }
             )
         self._duration_cache[result.identity] = lengths
@@ -1353,7 +1353,10 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         peak = int(np.abs(samples).max()) / 32768.0
         mean = abs(float(samples.mean())) / 32768.0
         clipped = float(np.count_nonzero(np.abs(samples) >= 32760)) / samples.size
-        to_db = lambda value: 20.0 * math.log10(value) if value > 0 else -120.0  # noqa: E731
+
+        def to_db(value: float) -> float:
+            return 20.0 * math.log10(value) if value > 0 else -120.0
+
         return to_db(peak), to_db(mean), clipped
 
     @staticmethod
