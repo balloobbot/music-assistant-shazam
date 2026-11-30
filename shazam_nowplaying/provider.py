@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
+import pathlib
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
 
 from .constants import (
     CONF_CONSENSUS,
+    CONF_DUMP,
     CONF_FAST_INTERVAL,
     CONF_FAST_RELOCK,
     CONF_FAST_RELOCK_OFFSET,
@@ -43,6 +45,7 @@ from .constants import (
     CONF_TALK_MISSES,
     CONF_WINDOW,
     DEFAULT_CONSENSUS,
+    DEFAULT_DUMP,
     DEFAULT_FAST_INTERVAL,
     DEFAULT_FAST_RELOCK,
     DEFAULT_FAST_RELOCK_OFFSET,
@@ -86,7 +89,14 @@ from .constants import (
     SPEECH_OFF,
     SUPPORTED_BIT_DEPTHS,
 )
-from .recognizer import PcmRing, Recognition, downconvert_to_s16, identify, pcm_rms_dbfs
+from .recognizer import (
+    PcmRing,
+    Recognition,
+    downconvert_to_s16,
+    identify,
+    pcm_rms_dbfs,
+    to_wav_bytes,
+)
 from .segmenter import GapDetector, SegmentEvent, SegmentEventKind
 from .speech import (
     REQUIRED_MEMORY_MB,
@@ -144,6 +154,7 @@ class _SessionState:
     last_peak: float = -120.0
     last_dc: float = -120.0
     last_clip: float = 0.0
+    dumped: bool = False
     misses: int = 0
     relock_single: bool = False
     # Speech detection: the gate buffers audio, the task classifies one window
@@ -300,6 +311,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_FAST_RELOCK_OFFSET,
                 range=(MIN_FAST_RELOCK_OFFSET, MAX_FAST_RELOCK_OFFSET),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_DUMP,
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_DUMP,
                 required=False,
                 advanced=True,
             ),
@@ -690,6 +708,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 self.logger.debug("Skipping %s: %.1f dBFS is below the gate", session_id, level)
                 next_due = time.monotonic() + state.interval
                 continue
+            self._maybe_dump(session_id, state, sample)
             peak_dbfs, dc_dbfs, clipped = self._window_stats(sample)
             state.last_level = level
             state.last_peak = peak_dbfs
@@ -949,6 +968,25 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         if len(levels) < (levels.maxlen or 10):
             return False
         return (max(levels) - min(levels)) < 1.0
+
+    def _maybe_dump(self, session_id: str, state: _SessionState, sample: bytes) -> None:
+        """Dump one window per session when the diagnostic option is on."""
+        if not state.dumped and self.get_config_value(CONF_DUMP, DEFAULT_DUMP):
+            self._dump_window(session_id, state, sample)
+
+    def _dump_window(self, session_id: str, state: _SessionState, sample: bytes) -> None:
+        """Write one window to disk so it can be inspected outside the server."""
+        state.dumped = True
+        try:
+            folder = pathlib.Path("/data/shazam-debug")
+            folder.mkdir(parents=True, exist_ok=True)
+            name = session_id.rsplit("#", 1)[-1].rsplit("/", 1)[-1] or "window"
+            path = folder / f"{name}.wav"
+            path.write_bytes(to_wav_bytes(sample, state.sample_rate, state.channels, 16))
+        except OSError as err:
+            self.logger.warning("Could not write the diagnostic window: %s", err)
+            return
+        self.logger.info("Wrote one %0.fs window to %s", state.window, path)
 
     def _note_level(
         self, state: _SessionState, level: float, peak_dbfs: float, clipped: float

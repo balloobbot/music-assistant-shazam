@@ -20,6 +20,7 @@ CONF_FAST_RELOCK: Final[str] = "fast_relock"
 CONF_FAST_RELOCK_OFFSET: Final[str] = "fast_relock_max_offset"
 CONF_SPEECH: Final[str] = "speech_detection"
 CONF_LIVE_FALLBACK: Final[str] = "live_no_match_fallback"
+CONF_DUMP: Final[str] = "dump_window"
 CONF_TALK_FALLBACK: Final[str] = "radio_talk_fallback"
 CONF_TALK_MISSES: Final[str] = "radio_talk_after_misses"
 
@@ -108,6 +109,7 @@ DEFAULT_TALK_FALLBACK: Final[bool] = True
 # A turntable in its run-out, or an input with nothing on it, matches nothing.
 # After this many answers in a row the card goes back to the input name.
 DEFAULT_LIVE_FALLBACK: Final[bool] = True
+DEFAULT_DUMP: Final[bool] = False
 LIVE_MISSES: Final[int] = 3
 DEFAULT_TALK_MISSES: Final[int] = 1
 MIN_TALK_MISSES: Final[int] = 1
