@@ -3,10 +3,16 @@
   "stage": "beta",
   "domain": "shazam_nowplaying",
   "name": "Shazam Now Playing",
-  "description": "Identifies what a live input such as a turntable, or a radio station that sends no titles of its own, plays, with Shazam.",
-  "codeowners": ["@mikekacz"],
-  "provides": ["audio_source"],
-  "requirements": ["shazamio==0.9.0"],
+  "description": "Identifies what a live input such as a turntable, or a radio station that sends no titles, plays, using Shazam's unofficial API (at your own risk). Speech detection is memory heavy: about 1 GB of RAM.",
+  "codeowners": [
+    "@mikekacz"
+  ],
+  "provides": [
+    "audio_source"
+  ],
+  "requirements": [
+    "shazamio==0.9.0"
+  ],
   "multi_instance": false,
   "builtin": false,
   "allow_disable": true,

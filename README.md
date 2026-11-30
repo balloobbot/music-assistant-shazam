@@ -5,6 +5,23 @@ plays, with [Shazam](https://github.com/shazamio/ShazamIO), and reports it as th
 now-playing metadata of the player. It never touches playback, never writes to the
 library and stores nothing.
 
+> [!WARNING]
+> **This provider is not light.** Recognition alone costs one Shazam request every 25 seconds
+> and a few megabytes. **Speech detection** — on by default for radio and casts — downloads the
+> CLAP model (about 900 MB) and keeps **about 1 GB of RAM** resident while it is loaded; three
+> concurrent streams measured about 1.1 GB. Those figures come from an **i5-7500T**; a Raspberry
+> Pi or a small NAS has far less headroom. Music Assistant disables the feature on its own below
+> 1200 MB of available memory, and it can be turned off by hand: set **Detect speech with CLAP**
+> to *Off* to keep recognition only.
+
+> [!IMPORTANT]
+> **Unofficial API — use at your own risk.** The provider recognises audio with
+> [shazamio](https://github.com/shazamio/ShazamIO), which talks to **Shazam's private,
+> reverse-engineered API**. Using it this way is contrary to Shazam's terms of service. Shazam
+> may throttle, block, or break it at any time without notice, and there is no account, key or
+> support path to appeal to. Keep the request interval at 20 seconds or more. If those terms are
+> not acceptable, use a provider built on a licensed service instead — see [Alternatives](#alternatives).
+
 ## Requirements
 
 | Requirement | Why |
@@ -28,30 +45,85 @@ in dev mode with this folder as its provider source.
 
 ## Options
 
-Settings a listener changes without reading a manual are shown first; the numbers that
-only need touching when a source misbehaves are under *Advanced*.
+The settings screen groups them: **General**, then **Turntable and live inputs**, then
+**Radio**, then **Diagnostics**. Anything marked *advanced* only needs touching when a source
+misbehaves; the reasoning behind each number is in
+[docs/signal-and-settings.md](docs/signal-and-settings.md).
 
-| Option | Default | Where | Meaning |
-| :-- | :-- | :-- | :-- |
-| Show the source name | on | normal | append the station or input to the album line; also what the fallback shows |
-| Also recognise radio stations | on | normal | stations that send their own metadata are left alone, even a static station name |
-| Show the position in the track | off | normal | report the matched offset as progress |
-| Recognition interval | 25 s | normal | time between requests once a track is settled |
-| Quick check interval | 6 s | normal | time between requests while an answer is unsettled |
-| Recognise again quickly after a gap | on | normal | wake on the gap instead of waiting out the interval |
-| Show the input name when nothing matches | on | normal | a run-out or an idle input clears the card after three misses |
-| Detect speech with CLAP | radio and casts | normal | speech clears the card and pauses requests during adverts and links |
-| Fall back when a station matches nothing | on | normal | adverts and talk breaks clear the song and show the station |
-| Audio sent to Shazam | 12 s | advanced | signature window; 12 is the maximum Shazam accepts |
-| Answers that must agree | 1 | advanced | identical answers in a row before a track is reported |
-| Silence gate | −45 dBFS | advanced | quieter windows are skipped |
-| Position after which checks slow down | 45 s | advanced | a confirmed track past this offset is checked at the normal interval only |
-| Gap before the card falls back | 8 s | advanced | a quiet run this long means the record stopped; a track-to-track gap is 4–6 s |
-| Drop that counts as a gap | 15 dB | advanced | how far below the programme the level must fall; a groove gap sits 15–30 dB down |
-| Offset that counts as a track start | 30 s | advanced | after a gap, a match this near the beginning is reported after one answer |
-| Unmatched answers before falling back | 1 | advanced | how many misses in a row it takes |
+### General
+
+| Option | Default | Meaning |
+| :-- | :-- | :-- |
+| Detect speech with CLAP *(RAM heavy, check documentation)* | radio and casts | speech clears the card and pauses requests during adverts and links; costs about 1 GB of memory while loaded |
+| Show the source name | on | append the station or input to the album line; also what the fallback shows |
+| Show the position in the track | off | report the matched offset as progress |
+| Check interval | 25 s | time between requests once a track is settled |
+| Quick check interval | 12 s | time between requests while an answer is unsettled |
+| Answers that must agree | 1 | identical answers in a row before a track is reported |
+| Window | 12 s | signature window; 12 is the maximum Shazam accepts |
+| Silence gate | −45 dBFS | quieter windows are not sent at all |
+| Position after which checks slow down *(advanced)* | 45 s | a confirmed track past this offset may use the quiet interval |
+
+### Turntable and live inputs
+
+| Option | Default | Meaning |
+| :-- | :-- | :-- |
+| Show the input name when nothing matches | on | a run-out or an idle input clears the card after three misses |
+| Drop that counts as a gap | 10 dB | how far below the programme the level must fall; a vinyl groove measured 10–14 dB |
+| Drop that means playback stopped *(advanced)* | 15 dB | deeper than a track-to-track groove; a run-out measured 18 dB |
+| Gap before the card falls back *(advanced)* | 8 s | a quiet run this long means the record stopped |
+| Recognise again quickly after a gap | on | wake on the gap instead of waiting out the interval |
+| Offset that counts as a track start *(advanced)* | 30 s | after a gap, a match this near the beginning is reported after one answer |
+| Quiet interval while mid-track *(advanced)* | 90 s | how rarely the middle of a known track is checked |
+| Arm for the end of the track at *(advanced)* | 80 % | from here checks return to the quick interval |
+| Arm position when the length is unknown *(advanced)* | 180 s | the same for a record the library does not know |
+| Stop waiting this long before the track ends *(advanced)* | 15 s | the quiet wait never runs past this point |
+| Wait this long while nothing is playing *(advanced)* | 300 s | after the card falls back, until the level rises again |
+
+### Radio
+
+| Option | Default | Meaning |
+| :-- | :-- | :-- |
+| Also recognise radio stations | on | stations that send their own metadata are left alone — see the note below |
+| Drop that counts as a gap on radio *(advanced)* | 15 dB | a station's own dynamics reach 10 dB, so this is higher than the vinyl value |
+| Fall back when a station matches nothing | on | adverts and talk breaks clear the song and show the station |
+| Unmatched answers before falling back *(advanced)* | 1 | how many misses in a row it takes |
+| Seconds of speech before the card clears *(advanced)* | 6 s | a vocal is shorter than this; a real break is longer |
+
+**A station that sends any title is never overridden**, even a title that never changes and is
+just the station name. That is Music Assistant's rule, not a setting here: it refuses an
+analysis report whenever the stream has metadata of its own, so such a station is not analysed
+at all. See [docs/signal-and-settings.md](docs/signal-and-settings.md#7-stage-6--reporting-and-falling-back).
+
+### Diagnostics
+
+| Option | Default | Meaning |
+| :-- | :-- | :-- |
+| Dump one window per session *(advanced)* | off | writes 12 s of what Shazam hears to `/data/shazam-debug` |
+
+## Testing it yourself
+
+`tools/replay.py` replays a recording through the same window, detector and Shazam call the
+provider uses, so a change can be judged without going on air:
+
+```sh
+# detection only, no network
+tools/replay.py recording.mp3 --labels labels.jsonl
+
+# recognition as well, one request per minute of audio, paced
+tools/replay.py recording.aac --shazam --hop 60 --sleep 6
+```
+
+It prints a timeline of gaps, rises, recognitions and misses, and a summary with the request
+count, latency percentiles and accuracy against the labels. `tools/icy-capture.py` records a
+station together with the titles it announces, which is where the labels come from.
 
 ## How it works
+
+A short version follows. For the long one — every stage of the audio path, what each setting
+decides, and which setting wins when two disagree — read
+**[docs/signal-and-settings.md](docs/signal-and-settings.md)**.
+
 
 ```
 live source ──1 s PCM──► process_pcm_chunk ─► ring buffer (window + 3 s)
@@ -195,31 +267,41 @@ a station that broadcasts a single unchanging string (its own name is the common
 left alone and its card shows that string. That is a limitation of Music Assistant, not of
 the recognition: if a station's card only ever shows the station name, the station is
 announcing it. Radio Żak (`ra.man.lodz.pl`) is an example — one title, never updated.
+Since 0.4.0 such a station is not analysed at all: Music Assistant attaches the station's
+metadata just after the session starts, so the provider recognises one window, learns the
+report will be refused, and stops rather than spending CPU on an answer nobody can see.
 
 ### How often it asks
 
-Two things keep a track change from taking two full intervals.
+The cadence is the setting most worth understanding, because it decides both how quickly a
+change appears and how much of Shazam's request budget the provider spends. In order, the
+first rule that applies wins:
 
-**A change is not a vote.** When an answer names a different track and matched within
-the first 30 s of it, that is a track that just started, not a second opinion: it is
-reported at once. With *Answers that must agree* at its default of one, a fresh
-identification is also reported on the first answer; raise it to two to get the second
-opinion back.
+| Situation | Waits |
+| :-- | :-- |
+| nothing matched and the card is cleared | **300 s** — a finished record has nothing to recognise |
+| nothing matched otherwise | quick, then the normal interval |
+| a different track, or an unsettled answer | **12 s** |
+| an identified track, still before its end | **90 s** |
+| the same track, past 80 % of its length | **12 s** again |
 
-**The interval varies.** A request goes out every **12 s** while the answer is
-unsettled — the first answer of a track, an answer that matched nothing, or a match
-near the start of a track — and every **25 s** once the same answer has agreed twice
-and the match sits 45 s into the track.
+The last two need a track length, which comes from the Music Assistant library. A record the
+library does not know is armed 180 s in instead, and the wait is always clamped so it cannot
+run past either the arm point or the expected end of the track — a 90 s wait scheduled seven
+seconds before the last fifth was a real bug that left a new song unnamed for a minute and a
+half.
 
-On Radio Freccia, which plays a five second jingle and one sentence between songs,
-there is nothing to detect: the first window that contains only the new song still
-appears 12 s after the change, and the next poll meets it. About 12–25 s instead of
-up to 50.
+**A change is still not a vote.** An answer that names a different track and matched within
+its first 30 s is reported at once; with *Answers that must agree* at its default of one, any
+fresh identification is. Raise it to two for a second opinion.
 
-The quick cadence has a floor. Shazam retries what it considers too soon, with answers
-of 26 to 52 s, which is why 12 s is the default rather than 6: below that a quick check
-can end up slower than the normal interval. If the verbose log shows those long
-answers, raise *Quick check interval* rather than lowering it.
+**The quick cadence has a floor.** Shazam retries what it considers too soon, answering after
+26 to 52 s, which is why 12 s is the default rather than 6: below that a quick check can be
+slower than the normal interval. Unpaced replays reproduce it — one request took 103 s.
+
+On a station that plays a five second jingle and one sentence between songs there is nothing
+to detect, so the first window containing only the new song appears 12 s after the change and
+the next poll meets it.
 
 ### Logging
 
@@ -255,6 +337,14 @@ being made, how loud the window was, and whether an answer was empty or throttle
 | Rammstein — *Zeit* (single-file album, 44 min) | 17 gaps for 11 tracks, 1 long enough to fall back |
 | MGO 2022 (80 min concert, talking between songs) | 21 gaps, 1 long enough to fall back — speech and applause never look like silence |
 | Antyradio (5 min live, 128 kbps AAC) | nothing matched for the first two minutes, then *Republika — Odchodząc* matched: adverts and talk are exactly "no match" |
+
+## Alternatives
+
+Two other providers in the community catalog name what plays on a live input, if this one's
+approach does not suit you:
+
+- **Audio Recognizer** ([ChrisMisker/music-assistant-audd-local-recognizer](https://github.com/ChrisMisker/music-assistant-audd-local-recognizer)) — AudD plus local fingerprints.
+- **Song Recognition** ([raine-works/ma-song-recognition](https://github.com/raine-works/ma-song-recognition)) — Shazam or ACRCloud, so a licensed backend is an option.
 
 ## Inspiration and credits
 

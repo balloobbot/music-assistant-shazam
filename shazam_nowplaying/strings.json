@@ -1,7 +1,7 @@
 {
   "manifest": {
     "name": "Shazam Now Playing",
-    "description": "Identifies what a live input such as a turntable, or a radio station that sends no titles of its own, plays, with Shazam."
+    "description": "Identifies what a live input such as a turntable, or a radio station that sends no titles, plays, using Shazam's unofficial API (at your own risk). Speech detection is memory heavy: about 1 GB of RAM."
   },
   "config_entries": {
     "source_label": {
@@ -65,8 +65,8 @@
       "description": "How many answers in a row must match nothing before the card goes back to the station. One clears on the first miss; two waits for a second opinion before clearing, and therefore takes an interval longer."
     },
     "speech_detection": {
-      "label": "Detect speech with CLAP",
-      "description": "Classify the live audio as speech or music with the CLAP model already used for sonic analysis. Speech clears the card and pauses Shazam requests during adverts and talk. It costs about a gigabyte of memory while a source plays and switches itself off when the host is too slow. Radio and casts by default, because a turntable has no adverts.",
+      "label": "Detect speech with CLAP (RAM heavy, check documentation)",
+      "description": "Classify the live audio as speech or music with the CLAP model. Speech clears the card and pauses Shazam requests; music resumes them. This is the memory-heavy option: the model costs about 1 GB of RAM while loaded, and it disables itself on a host with less than about 1.2 GB free. Turn it off to keep recognition only.",
       "options": {
         "off": "Off",
         "radio_casts": "Radio and casts",
@@ -76,6 +76,38 @@
     "live_no_match_fallback": {
       "label": "Show the input name when nothing matches",
       "description": "A record that has ended sits in the run-out groove, which never matches anything. After three answers in a row that match nothing, the card goes back to the input name and the next match brings a track back. It also covers an input with nothing playing and music Shazam does not know."
+    },
+    "quiet_interval": {
+      "label": "Quiet interval while mid-track",
+      "description": "Seconds between requests once a track is identified, its length is known and playback is still well before the end. Nothing can change in the middle of a song, so this is left much longer than the normal interval to spare Shazam's request budget. Requires the track to be in the library, because that is where the length comes from."
+    },
+    "arm_percent": {
+      "label": "Arm for the end of the track at",
+      "description": "Percentage of the recognised track after which checks return to the quick interval, so a gap, a DJ break or the next song is caught straight away. 80 is a good default: the last fifth of a song is where the run-out and the next track begin."
+    },
+    "arm_offset_seconds": {
+      "label": "Arm position when the track length is unknown",
+      "description": "Seconds into the track after which checks return to the quick interval when the library does not know the recording, as happens with a record that is not in the collection. With the length known, the percentage setting above is used instead. Set to 0 to keep the plain interval for unknown records."
+    },
+    "deep_gap_db": {
+      "label": "Drop that means playback stopped",
+      "description": "How far below the programme a gap must sit before it is treated as the end of the record rather than a space between tracks. A run-out groove is quieter than the music but not silent, and a noisy pressing can sit only 15 to 20 dB down; the track-to-track groove is usually shallower still."
+    },
+    "end_margin_seconds": {
+      "label": "Stop waiting this long before the track ends",
+      "description": "The quiet interval is never allowed to run past this point before the track's expected end, so the provider is awake for the run-out even when the last quiet wait would have overshot it."
+    },
+    "idle_interval": {
+      "label": "Wait this long while nothing is playing",
+      "description": "After the card has fallen back to the source name because nothing matched, the provider waits this long between checks instead of the normal interval. A record that has ended has nothing to recognise, and asking anyway only spends Shazam's request budget. Dropping the needle again wakes it at once."
+    },
+    "speech_enter_seconds": {
+      "label": "Seconds of speech before the card clears",
+      "description": "How long a speech verdict must hold before the card drops back to the station name. Radio with vocals frequently looks like speech for a few seconds at a time; a break or an advert lasts much longer. Measured on Radio Freccia, half of the speech detections were four seconds or less while real breaks sat around twenty, so three seconds blanked the card on nearly every song. A live input always uses eight seconds."
+    },
+    "radio_gap_drop_db": {
+      "label": "Drop that counts as a gap on radio",
+      "description": "The same measurement as the setting above, but for radio stations. A station's own dynamics swing 10 dB or more, so the threshold that finds a vinyl groove between two tracks reports spurious gaps on air: on a five-minute recording of Radio 357, ten decibels produced six one-second gaps. Radio uses this value instead."
     }
   }
 }

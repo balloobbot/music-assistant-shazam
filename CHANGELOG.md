@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.4.0 — 2026-11-30
+
+Recognition on a turntable now works, and Shazam is asked about a quarter as often. Every
+number below comes from a real session; the reproduction steps and the reasoning are in
+[docs/signal-and-settings.md](docs/signal-and-settings.md).
+
+### Fixed
+
+- **A 32-bit float source was read as 32-bit integer.** The type test was upper-case
+  (`"F32" in str(content_type)`), but Music Assistant formats that value as the lower-case
+  `f32le`, so every Sendspin source — the way a turntable reaches Music Assistant — was
+  converted as if it were integer PCM. Everything derived from it was wrong: the level sat at a
+  constant **−6 dBFS**, the peak never moved, gap detection found nothing, the flat-input
+  warning fired permanently, and **the window sent to Shazam was that same corrupted audio**.
+  A clean −23.01 dBFS tone measured −6.01 dBFS before the fix; afterwards the same window
+  measures a normal crest factor (1.8 dB → **15.4 dB**) and titles are recognised again.
+- **Crackle cancelled the run-out.** A gap closed on a single loud frame, and the pops in a
+  real run-out groove did exactly that: five gaps on one side, none surviving the eight seconds
+  needed to announce the end. A gap now closes only after the level stays up for **0.5 s**.
+- **A catalogue variant counted as a new track.** Titles are compared with punctuation,
+  bracketed editions and remaster tags removed, so "Have You Ever Seen the Rain?" and
+  "… The Rain (2021 Remaster)" are one recording. That pair was re-reported three times in 26
+  seconds with no fallback between them; across an hour, duplicates fell from 10 to 0.
+- **The quiet wait could sleep past the end of a track.** One measured case slept 90 s with the
+  arm point only 7 s away, leaving a new song unnamed for 91 s. The wait is now clamped to the
+  arm point and to `end_margin_seconds` before the expected end.
+
+### Changed
+
+- **Polling follows the track.** Once a track is identified, checks drop to one every 90 s
+  while it is well before its end and return to the quick interval from **80 % of the track**.
+  The length comes from the Music Assistant library, falling back to arming 180 s in when the
+  record is unknown; a catalogue with several entries uses the one that still contains the
+  matched offset. Measured: 164 → 121 requests per hour on the same station.
+- **Gap thresholds are per source.** *Drop that counts as a gap* is **10 dB** for a live input —
+  the groove between two tracks measured 10–14 dB down — and a separate
+  *Drop that counts as a gap on radio* defaults to **15 dB**, because a station's own dynamics
+  and the pauses of a spoken ID reach 10 dB routinely (five minutes of Radio 357: six gaps at
+  10 dB, three at 15).
+- **The run-out depth is a setting.** A gap had to sit 22 dB below the programme to mean
+  playback stopped, which a real run-out (measured **18 dB** down) never reaches; *Drop that
+  means playback stopped* defaults to **15 dB**.
+- **Radio speech needs 6 seconds, not 3.** On an hour of Radio Freccia the card dropped to the
+  station and back every four seconds: 96 speech runs, half of them four seconds or shorter,
+  one track reported eight times. Fallbacks fell from 20 to about 13 per hour, and speech is
+  ignored while the provider knows it is inside a recognised track.
+- **Nothing playing means no more asking.** After the card falls back, the provider waits
+  `idle_interval` (**300 s**) instead of the normal interval; the level-rise event brings it
+  back within seconds of the needle landing.
+
+### Added
+
+- **A louder track wakes the loop without a gap.** A step of **10 dB** above the programme,
+  above −35 dBFS and held for a second, reports a rise and asks at once — for a segued
+  boundary, or a groove too shallow to read as a gap.
+- **Speech detection is built lazily**, on the first report Music Assistant accepts, so a
+  station that will be refused never pays for the ~1 GB CLAP model.
+- **A station that sends its own titles is not analysed at all.** Music Assistant prefers a
+  station's metadata and refuses our reports, so analysing it was pure waste — nine seconds of
+  model loading before the first answer revealed it.
+- **The settings are grouped** — General, Turntable and live inputs, Radio, Diagnostics — with
+  the speech switch first and its RAM cost in the name.
+- **`tools/replay.py`** replays a recording through the same window, detector and Shazam call,
+  so a tuning change can be judged on a corpus rather than on an hour of live radio.
+
+### Notes
+
+- A station that sends **any** title is never overridden, even a title that never changes; this
+  is Music Assistant's rule (`audio_analysis.py`, `_has_own_metadata`), not a setting here.
+  Radio ZAK is the worked example: its music is recognised reliably against a recording, and
+  the answer is still discarded because the station repeats its own name.
+
 ## 0.3.3 — 2026-11-30
 
 - Log the window's **peak and clipped-sample share** at verbose level, and include them in
@@ -21,13 +93,16 @@
 
 ## 0.3.1 — 2026-11-29
 
-- Say plainly, in the radio setting and the README, that a station which announces any
-  title is left alone — including one that repeats its own name, where Music Assistant
-  shows that name instead of a recognised track. No behaviour change.
-- Document the measured cost: 0.19 s per window, ~10% of a core per stream, 903 MB
-  for the model and about 100 MB more for three streams at once.
-- Warn and skip speech detection for a session when less than about 1.2 GB of memory is
-  free, instead of risking an out-of-memory kill on a busy host.
+- **Documented which stations are left alone.** A station that sends any title of its own
+  is never overridden, even when that title never changes and is just the station name.
+  The setting and the README now say so; behaviour is unchanged.
+- **Documented what speech detection costs** so it can be judged before it is used:
+  0.19 s of CPU per two-second window, roughly 10% of one core per stream, 903 MB for
+  the model, and about 100 MB more for three concurrent streams.
+- **Speech detection refuses to start on a full host.** Before loading the model it
+  checks the memory available to the container and the host, and below about 1.2 GB it
+  logs a line and leaves the session on recognition only, instead of risking an
+  out-of-memory kill.
 
 ## 0.3.0 — 2026-11-29
 
