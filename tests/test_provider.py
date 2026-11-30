@@ -12,7 +12,10 @@ lifecycle, silence gate, consensus, reporting — not Shazam.
 from __future__ import annotations
 
 import asyncio
+import math
+import time
 import struct
+from array import array
 from collections import deque
 from types import SimpleNamespace
 from typing import Any, cast
@@ -104,10 +107,12 @@ class FakeShazam:
         """Keep the canned answer and a request counter."""
         self.answer = ANSWER if answer is None else answer
         self.calls = 0
+        self.data: bytes | None = None
 
     async def recognize(self, data: bytes) -> Any:
-        """Count the request and answer."""
+        """Count the request, keep the audio it was asked about, and answer."""
         self.calls += 1
+        self.data = data
         return self.answer
 
     async def close(self) -> None:
@@ -336,6 +341,73 @@ async def test_a_float_source_is_converted_and_recognised() -> None:
 
     (_, metadata) = mass.shown[0]
     assert metadata.title == "Wódeczka"
+    # The window handed to Shazam must be the float converted as float: a 0.6
+    # amplitude tone is about -4.4 dBFS. Read as int32 it pins near -6 dBFS
+    # whatever the input level, which is the bug this guards against.
+    assert provider._shazam.data is not None
+    samples = array("h")
+    samples.frombytes(provider._shazam.data)
+    rms = (sum(sample * sample for sample in samples) / len(samples)) ** 0.5
+    assert -5.5 < 20 * math.log10(rms / 32768) < -3.0
+    await provider.cancel(session_id)
+
+
+async def test_a_known_track_is_checked_rarely_until_its_end() -> None:
+    """The middle of a track is checked rarely; from the arm point it is quick again."""
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    session_id = "cadence-1"
+
+    assert await provider.start_analysis(session_id, _streamdetails(), PCM) is True
+    state = provider._state[session_id]
+    state.interval = 25.0
+    state.fast_interval = 12.0
+    state.quiet_interval = 90.0
+    state.arm_percent = 80.0
+    state.settled_offset = 45.0
+
+    result = Recognition(title="Move On Up", artist="Curtis Mayfield", offset_seconds=60.0)
+    state.reported = result.identity
+    state.recent.append(result.identity)
+    state.track_key = result.identity
+    state.track_duration = 200.0
+    state.track_offset = 60.0
+    state.track_started_at = time.monotonic()
+
+    # 30 % into a known 200 s track: nothing can change, so wait the quiet interval.
+    assert provider._interval_for(state, result) == pytest.approx(90.0)
+
+    # 82 % in: the run-out and the next track are close, so ask quickly again.
+    state.track_offset = 164.0
+    state.track_started_at = time.monotonic()
+    assert provider._interval_for(state, result) == pytest.approx(12.0)
+
+    # A record the library does not know falls back to the fixed arm offset.
+    state.track_duration = None
+    state.arm_offset = 180.0
+    state.track_offset = 30.0
+    state.track_started_at = time.monotonic()
+    assert provider._interval_for(state, result) == pytest.approx(90.0)
+    state.track_offset = 181.0
+    state.track_started_at = time.monotonic()
+    assert provider._interval_for(state, result) == pytest.approx(12.0)
+
+    # Never sleep past the arm point: 159s of a 208s track arms at 166s.
+    state.track_duration = 208.0
+    state.arm_offset = 180.0
+    state.end_margin = 15.0
+    state.track_offset = 159.0
+    state.track_started_at = time.monotonic()
+    assert provider._interval_for(state, result) == pytest.approx(7.0, abs=0.5)
+
+    # Nor past the point the track must have ended: with a late arm point the end
+    # margin is what wins (208 - 180 - 15 = 13 s, versus 17.6 s to the arm point).
+    state.arm_percent = 95.0
+    state.track_offset = 180.0
+    state.track_started_at = time.monotonic()
+    assert provider._interval_for(state, result) == pytest.approx(13.0, abs=0.5)
+
     await provider.cancel(session_id)
 
 
@@ -587,7 +659,7 @@ async def test_speech_detection_is_skipped_when_memory_is_short(monkeypatch: Any
 
 
 async def test_speech_detection_starts_when_memory_is_plenty(monkeypatch: Any) -> None:
-    """With room to spare the gate is created as usual."""
+    """With room to spare the gate is created, but only once a report is accepted."""
     mass = FakeMass()
     provider = _provider(mass)
     provider._shazam = FakeShazam()
@@ -595,7 +667,11 @@ async def test_speech_detection_starts_when_memory_is_plenty(monkeypatch: Any) -
     session_id = "plenty"
 
     assert await provider.start_analysis(session_id, _streamdetails(MediaType.RADIO), PCM) is True
-    assert provider._state[session_id].speech is not None
+    state = provider._state[session_id]
+    assert state.speech is None, "CLAP must not load before the station is accepted"
+
+    provider._enable_speech(session_id, state)
+    assert state.speech is not None
     await provider.cancel(session_id)
 
 
@@ -692,6 +768,14 @@ def test_an_unsettled_answer_is_checked_again_quickly() -> None:
         interval=25.0,
         misses=0,
         talk_after_misses=2,
+        # No track length known here, so the cadence falls back to the interval.
+        track_offset=None,
+        track_started_at=None,
+        track_duration=None,
+        quiet_interval=90.0,
+        arm_percent=80.0,
+        idle=False,
+        idle_interval=300.0,
     )
 
     assert provider._interval_for(state, result) == 6.0
@@ -785,3 +869,118 @@ async def test_a_line_in_is_labelled_with_its_device() -> None:
     (_, metadata) = mass.shown[0]
     assert metadata.album == "Urwany film · Line-in (Turntable Pi)"
     await provider.cancel(session_id)
+
+
+def test_nothing_playing_backs_off_until_the_audio_returns() -> None:
+    """A cleared card stops the every-interval asking; a rise or a match resets it."""
+    provider = _provider()
+    state: Any = SimpleNamespace(
+        reported=None,
+        recent=deque(maxlen=1),
+        fast_interval=12.0,
+        settled_offset=45.0,
+        interval=25.0,
+        misses=3,
+        talk_after_misses=2,
+        track_offset=None,
+        track_started_at=None,
+        track_duration=None,
+        quiet_interval=90.0,
+        arm_percent=80.0,
+        arm_offset=180.0,
+        idle=True,
+        idle_interval=300.0,
+    )
+
+    assert provider._interval_for(state, None) == pytest.approx(300.0)
+
+    state.idle = False
+    assert provider._interval_for(state, None) == pytest.approx(25.0)
+
+
+def test_speech_mid_track_is_ignored() -> None:
+    """A vocal inside a known track must not be treated as a station talking."""
+    provider = _provider()
+    state: Any = SimpleNamespace(
+        track_offset=60.0, track_started_at=time.monotonic(),
+        track_duration=240.0, arm_percent=80.0,
+    )
+    assert provider._likely_vocal(state) is True          # 25 % in
+
+    state.track_offset = 200.0                             # past the arm point
+    state.track_started_at = time.monotonic()
+    assert provider._likely_vocal(state) is False
+
+    state.track_duration = None                            # length unknown
+    assert provider._likely_vocal(state) is False
+
+
+def test_catalogue_variants_of_one_recording_are_one_track() -> None:
+    """Punctuation and remaster tags must not split a recording in two."""
+    family = ShazamNowPlayingProvider._track_family
+    # identity is (title, artist)
+    a = ("Have You Ever Seen the Rain?", "Creedence Clearwater Revival")
+    b = ("Have You Ever Seen The Rain (2021 Remaster)", "CREEDENCE CLEARWATER REVIVAL")
+    c = ("Move on Up (Extended Version)", "Curtis Mayfield")
+    d = ("Move On Up", "Curtis Mayfield")
+
+    assert family(a) == family(b)
+    assert family(c) == family(d)
+    assert family(a) != family(("Bad Moon Rising", "Creedence Clearwater Revival"))
+
+
+def test_radio_and_a_record_use_different_gap_thresholds() -> None:
+    """A station's dynamics are not a vinyl groove; the two thresholds differ."""
+    from shazam_nowplaying.constants import CONF_GAP_DROP, CONF_RADIO_GAP_DROP
+
+    provider = _provider()
+    _set_config(provider, **{CONF_GAP_DROP: 10.0, CONF_RADIO_GAP_DROP: 15.0})
+
+    assert provider._gap_drop_for(_streamdetails()) == pytest.approx(10.0)
+    assert provider._gap_drop_for(_streamdetails(MediaType.RADIO)) == pytest.approx(15.0)
+
+
+async def test_settings_start_with_the_speech_switch_and_are_grouped() -> None:
+    """The speech switch comes first; the groups run general, live, radio, diagnostics."""
+    from shazam_nowplaying.constants import CONF_SPEECH
+
+    provider = _provider(FakeMass())
+    entries = await provider.get_config_entries()
+
+    assert entries[0].key == CONF_SPEECH
+    seen: list[str] = []
+    for entry in entries:
+        category = getattr(entry, "category", None) or "generic"
+        if not seen or seen[-1] != category:
+            seen.append(category)
+    assert seen == ["general", "live", "radio", "diagnostics"], seen
+    labels = {
+        getattr(entry, "category", None): getattr(entry, "category_label", None)
+        for entry in entries
+    }
+    assert labels["live"] == "Turntable and live inputs"
+    assert labels["radio"] == "Radio"
+
+
+async def test_a_station_with_its_own_titles_is_not_analysed() -> None:
+    """A station that sends titles can never be shown, so do not analyse it at all."""
+    prov = _provider(FakeMass())
+    details = _streamdetails(MediaType.RADIO)
+    details = details.__class__(**{**details.__dict__, "stream_metadata": StreamMetadata(title="ZAK")})
+
+    assert await prov.start_analysis("zak", details, PCM) is False
+    assert "zak" not in prov._state
+
+
+async def test_speech_detection_is_not_built_until_a_report_is_accepted() -> None:
+    """A station refused by Music Assistant must never pay for the CLAP model."""
+    prov = _provider(FakeMass())
+    details = _streamdetails(MediaType.RADIO)
+    assert await prov.start_analysis("castle", details, PCM) is True
+
+    state = prov._state["castle"]
+    assert state.speech is None
+
+    prov._has_memory_for_speech = lambda _session: True  # type: ignore[method-assign]
+    prov._enable_speech("castle", state)
+    assert state.speech is not None

@@ -42,6 +42,10 @@ DEFAULT_LONG_GAP_SECONDS: Final[float] = 8.0
 # itself was, not of the programme: a needle dropped into a quieter track still
 # ends the gap.
 CLOSE_DB: Final[float] = 6.0
+# ...and only when it stays back: crackle in a run-out groove throws single loud
+# frames, and closing the gap on one of them restarts the long-gap timer, so the
+# end of a side is never announced.
+CLOSE_HOLD_FRAMES: Final[int] = int(0.5 / FRAME_SECONDS)
 # Below this the input is idle, not quiet, and nothing is learned from it.
 FLOOR_DBFS: Final[float] = -55.0
 # A drop gentler than this between two frames is a fade, not a gap.
@@ -53,6 +57,19 @@ GRADUAL_OPEN_SECONDS: Final[float] = 2.0
 # shallow, and clearing the card because a song went quiet is worse than
 # showing the previous title for a few seconds.
 DEEP_GAP_DB: Final[float] = 22.0
+# A rise this far above the programme means something new and louder started,
+# even though nothing fell far enough to register as a gap. Normal dynamics move
+# 6 dB around the median, so the threshold has to clear them.
+RISE_DB: Final[float] = 10.0
+# A rise is only believed when it reaches audible programme: in a silent groove
+# a pop is tens of dB above the median and would otherwise wake the caller every
+# time the cooldown expired.
+RISE_FLOOR_DBFS: Final[float] = -35.0
+# ...and when it holds. One 250 ms frame is a click, not a track.
+RISE_HOLD_FRAMES: Final[int] = int(1.0 / FRAME_SECONDS)
+# At most one rise report per this long, so a loud passage does not wake the
+# caller again and again.
+RISE_COOLDOWN_SECONDS: Final[float] = 10.0
 # Samples out of this many are measured: a level estimate does not need all of them.
 SAMPLE_STRIDE: Final[int] = 8
 # The reference is meaningless until this much programme has been heard.
@@ -72,6 +89,9 @@ class SegmentEventKind(StrEnum):
     # whether or not audio has come back yet: a lifted stylus stays silent.
     GAP_LONG = "gap_long"
     GAP_END = "gap_end"
+    # The level rose well above the programme without a gap first: a new, louder
+    # track has started, as happens when the groove between two songs is shallow.
+    LEVEL_RISE = "level_rise"
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +174,7 @@ class GapDetector:
         drop_db: float = DEFAULT_DROP_DB,
         min_gap_seconds: float = DEFAULT_MIN_GAP_SECONDS,
         long_gap_seconds: float = DEFAULT_LONG_GAP_SECONDS,
+        deep_gap_db: float = DEEP_GAP_DB,
     ) -> None:
         """
         Initialize the detector for one audio format.
@@ -165,6 +186,9 @@ class GapDetector:
         :param drop_db: How far below the programme a frame must fall to be quiet.
         :param min_gap_seconds: How long a quiet run must last to count as a gap.
         :param long_gap_seconds: How long a gap must last to mean the track is over.
+        :param deep_gap_db: How far below the programme a gap must sit to mean playback
+            stopped. A run-out groove is quieter than the music but not silent, and a
+            deck with a noisy pressing can sit only 15 to 20 dB down.
         """
         if sample_rate <= 0 or channels <= 0 or sample_width <= 0:
             msg = "the audio format must be positive"
@@ -176,6 +200,10 @@ class GapDetector:
         self._sample_width = sample_width
         self._float_samples = float_samples
         self._drop_db = drop_db
+        self._deep_gap_db = float(deep_gap_db)
+        self._last_rise: float = -math.inf
+        self._rise_frames: int = 0
+        self._close_frames: int = 0
         self._min_gap_frames = max(1, math.ceil(min_gap_seconds / FRAME_SECONDS))
         self._long_gap = long_gap_seconds
         self._pending = bytearray()
@@ -239,10 +267,15 @@ class GapDetector:
         event: SegmentEvent | None = None
 
         if self._in_gap:
+            if level > self._close_threshold():
+                self._close_frames += 1
+            else:
+                self._close_frames = 0
             if (
-                level > self._close_threshold()
+                self._close_frames >= CLOSE_HOLD_FRAMES
                 or self._seconds - self._gap_start >= MAX_GAP_SECONDS
             ):
+                self._close_frames = 0
                 event = SegmentEvent(
                     SegmentEventKind.GAP_END,
                     at=start,
@@ -271,6 +304,19 @@ class GapDetector:
             # Nothing to compare against yet, or the input is idle.
             self._end_quiet()
         elif level > reference - self._drop_db:
+            rising = level > reference + RISE_DB and level > RISE_FLOOR_DBFS
+            if rising:
+                self._rise_frames += 1
+            else:
+                self._rise_frames = 0
+            if rising and self._rise_frames >= RISE_HOLD_FRAMES and (
+                self._seconds - self._last_rise >= RISE_COOLDOWN_SECONDS
+            ):
+                # Louder than everything around it, and for long enough to be
+                # programme: a new track began without a detachable gap.
+                self._last_rise = self._seconds
+                self._rise_frames = 0
+                event = SegmentEvent(SegmentEventKind.LEVEL_RISE, at=start)
             self._end_quiet()
         else:
             if self._quiet_since is None:
@@ -314,7 +360,7 @@ class GapDetector:
 
     def _gap_is_deep(self) -> bool:
         """Return whether the open gap is deep enough to mean playback stopped."""
-        return self._gap_level() <= self._gap_reference - DEEP_GAP_DB
+        return self._gap_level() <= self._gap_reference - self._deep_gap_db
 
     def _gap_level(self) -> float:
         """Return the median level of the quiet frames seen in the open gap."""

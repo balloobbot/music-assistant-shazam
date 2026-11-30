@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
+import re
 import pathlib
 import time
 from collections import deque
@@ -26,44 +27,65 @@ from music_assistant.constants import CONF_LOG_LEVEL, VERBOSE_LOG_LEVEL
 from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
 
 from .constants import (
+    CONF_ARM_OFFSET,
+    CONF_ARM_PERCENT,
     CONF_CONSENSUS,
     CONF_DUMP,
     CONF_FAST_INTERVAL,
     CONF_FAST_RELOCK,
     CONF_FAST_RELOCK_OFFSET,
+    CONF_DEEP_GAP,
+    CONF_END_MARGIN,
+    CONF_IDLE_INTERVAL,
     CONF_GAP_DROP,
     CONF_GAP_RESET,
+    CONF_RADIO_GAP_DROP,
     CONF_INTERVAL,
     CONF_LIVE_FALLBACK,
+    CONF_QUIET_INTERVAL,
     CONF_RADIO,
     CONF_SETTLED_OFFSET,
     CONF_SHOW_POSITION,
     CONF_SILENCE,
     CONF_SOURCE_LABEL,
     CONF_SPEECH,
+    CONF_SPEECH_ENTER,
     CONF_TALK_FALLBACK,
     CONF_TALK_MISSES,
     CONF_WINDOW,
+    DEFAULT_ARM_OFFSET,
+    DEFAULT_ARM_PERCENT,
     DEFAULT_CONSENSUS,
     DEFAULT_DUMP,
     DEFAULT_FAST_INTERVAL,
     DEFAULT_FAST_RELOCK,
     DEFAULT_FAST_RELOCK_OFFSET,
+    DEFAULT_DEEP_GAP,
+    DEFAULT_END_MARGIN,
+    DEFAULT_IDLE_INTERVAL,
     DEFAULT_GAP_DROP_DB,
     DEFAULT_GAP_RESET_SECONDS,
+    DEFAULT_RADIO_GAP_DROP,
     DEFAULT_INTERVAL,
     DEFAULT_LIVE_FALLBACK,
+    DEFAULT_QUIET_INTERVAL,
     DEFAULT_RADIO,
     DEFAULT_SETTLED_OFFSET,
     DEFAULT_SHOW_POSITION,
     DEFAULT_SILENCE_DBFS,
     DEFAULT_SOURCE_LABEL,
     DEFAULT_SPEECH,
+    DEFAULT_SPEECH_ENTER,
+    MAX_SPEECH_ENTER,
+    MIN_SPEECH_ENTER,
     DEFAULT_TALK_FALLBACK,
     DEFAULT_TALK_MISSES,
     DEFAULT_WINDOW,
     LIVE_MISSES,
     MAX_CONSENSUS,
+    MAX_DEEP_GAP,
+    MAX_END_MARGIN,
+    MAX_IDLE_INTERVAL,
     MAX_FAST_INTERVAL,
     MAX_FAST_RELOCK_OFFSET,
     MAX_GAP_DROP_DB,
@@ -73,7 +95,16 @@ from .constants import (
     MAX_SILENCE_DBFS,
     MAX_TALK_MISSES,
     MAX_WINDOW,
+    MAX_ARM_PERCENT,
+    MAX_QUIET_INTERVAL,
+    MAX_ARM_OFFSET,
+    MIN_ARM_OFFSET,
+    MIN_ARM_PERCENT,
     MIN_CONSENSUS,
+    MIN_DEEP_GAP,
+    MIN_END_MARGIN,
+    MIN_IDLE_INTERVAL,
+    MIN_QUIET_INTERVAL,
     MIN_FAST_INTERVAL,
     MIN_FAST_RELOCK_OFFSET,
     MIN_GAP_DROP_DB,
@@ -144,6 +175,22 @@ class _SessionState:
     # Radio only: a station that matches nothing is in an advert or a talk break.
     fast_interval: float = 6.0
     settled_offset: float = 45.0
+    # Cadence once a track is identified and still far from its end.
+    quiet_interval: float = 90.0
+    arm_percent: float = 80.0
+    # Used when the library does not know the track: arm this many seconds in.
+    arm_offset: float = 180.0
+    deep_gap_db: float = 15.0
+    end_margin: float = 15.0
+    # Nothing is playing: wait this long before asking again, until a rise wakes us.
+    idle_interval: float = 300.0
+    idle: bool = False
+    # Where the match sat in the track, and when that was measured, so the
+    # position can be extrapolated between requests.
+    track_key: tuple[str, str] | None = None
+    track_offset: float | None = None
+    track_started_at: float | None = None
+    track_duration: float | None = None
     radio: bool = False
     talk_fallback: bool = False
     talk_after_misses: int = 2
@@ -189,6 +236,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         self._shazam: Any = None
         self._classifier: ClapClassifier | None = None
         self._state: dict[str, _SessionState] = {}
+        self._duration_cache: dict[tuple[str, str], list[float]] = {}
 
     async def handle_async_init(self) -> None:
         """Create the Shazam client once for every session to share."""
@@ -204,25 +252,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         # Advanced: numbers that only need touching when a source misbehaves.
         return (
             ConfigEntry(
-                key=CONF_SOURCE_LABEL,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_SOURCE_LABEL,
-                required=False,
-            ),
-            ConfigEntry(
-                key=CONF_RADIO,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_RADIO,
-                required=False,
-            ),
-            ConfigEntry(
-                key=CONF_SHOW_POSITION,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_SHOW_POSITION,
-                required=False,
-            ),
-            ConfigEntry(
                 key=CONF_SPEECH,
+                category="general",
+                category_label="General",
                 type=ConfigEntryType.STRING,
                 default_value=DEFAULT_SPEECH,
                 options=[
@@ -233,49 +265,43 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 required=False,
             ),
             ConfigEntry(
+                key=CONF_SOURCE_LABEL,
+                category="general",
+                category_label="General",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_SOURCE_LABEL,
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_SHOW_POSITION,
+                category="general",
+                category_label="General",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_SHOW_POSITION,
+                required=False,
+            ),
+            ConfigEntry(
                 key=CONF_INTERVAL,
+                category="general",
+                category_label="General",
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_INTERVAL,
                 range=(MIN_INTERVAL, MAX_INTERVAL),
                 required=False,
             ),
             ConfigEntry(
-                key=CONF_FAST_RELOCK,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_FAST_RELOCK,
-                required=False,
-            ),
-            ConfigEntry(
-                key=CONF_TALK_FALLBACK,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_TALK_FALLBACK,
-                required=False,
-            ),
-            ConfigEntry(
                 key=CONF_FAST_INTERVAL,
+                category="general",
+                category_label="General",
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_FAST_INTERVAL,
                 range=(MIN_FAST_INTERVAL, MAX_FAST_INTERVAL),
                 required=False,
             ),
             ConfigEntry(
-                key=CONF_SETTLED_OFFSET,
-                type=ConfigEntryType.INTEGER,
-                default_value=DEFAULT_SETTLED_OFFSET,
-                range=(MIN_SETTLED_OFFSET, MAX_SETTLED_OFFSET),
-                required=False,
-                advanced=True,
-            ),
-            ConfigEntry(
-                key=CONF_WINDOW,
-                type=ConfigEntryType.INTEGER,
-                default_value=DEFAULT_WINDOW,
-                range=(MIN_WINDOW, MAX_WINDOW),
-                required=False,
-                advanced=True,
-            ),
-            ConfigEntry(
                 key=CONF_CONSENSUS,
+                category="general",
+                category_label="General",
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_CONSENSUS,
                 range=(MIN_CONSENSUS, MAX_CONSENSUS),
@@ -283,7 +309,19 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 advanced=True,
             ),
             ConfigEntry(
+                key=CONF_WINDOW,
+                category="general",
+                category_label="General",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_WINDOW,
+                range=(MIN_WINDOW, MAX_WINDOW),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
                 key=CONF_SILENCE,
+                category="general",
+                category_label="General",
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_SILENCE_DBFS,
                 range=(MIN_SILENCE_DBFS, MAX_SILENCE_DBFS),
@@ -291,15 +329,19 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 advanced=True,
             ),
             ConfigEntry(
-                key=CONF_GAP_RESET,
+                key=CONF_SETTLED_OFFSET,
+                category="general",
+                category_label="General",
                 type=ConfigEntryType.INTEGER,
-                default_value=DEFAULT_GAP_RESET_SECONDS,
-                range=(MIN_GAP_RESET_SECONDS, MAX_GAP_RESET_SECONDS),
+                default_value=DEFAULT_SETTLED_OFFSET,
+                range=(MIN_SETTLED_OFFSET, MAX_SETTLED_OFFSET),
                 required=False,
                 advanced=True,
             ),
             ConfigEntry(
                 key=CONF_GAP_DROP,
+                category="live",
+                category_label="Turntable and live inputs",
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_GAP_DROP_DB,
                 range=(MIN_GAP_DROP_DB, MAX_GAP_DROP_DB),
@@ -307,7 +349,37 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 advanced=True,
             ),
             ConfigEntry(
+                key=CONF_DEEP_GAP,
+                category="live",
+                category_label="Turntable and live inputs",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_DEEP_GAP,
+                range=(MIN_DEEP_GAP, MAX_DEEP_GAP),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_GAP_RESET,
+                category="live",
+                category_label="Turntable and live inputs",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_GAP_RESET_SECONDS,
+                range=(MIN_GAP_RESET_SECONDS, MAX_GAP_RESET_SECONDS),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_FAST_RELOCK,
+                category="live",
+                category_label="Turntable and live inputs",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_FAST_RELOCK,
+                required=False,
+            ),
+            ConfigEntry(
                 key=CONF_FAST_RELOCK_OFFSET,
+                category="live",
+                category_label="Turntable and live inputs",
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_FAST_RELOCK_OFFSET,
                 range=(MIN_FAST_RELOCK_OFFSET, MAX_FAST_RELOCK_OFFSET),
@@ -315,23 +387,115 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 advanced=True,
             ),
             ConfigEntry(
-                key=CONF_DUMP,
-                type=ConfigEntryType.BOOLEAN,
-                default_value=DEFAULT_DUMP,
+                key=CONF_QUIET_INTERVAL,
+                category="live",
+                category_label="Turntable and live inputs",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_QUIET_INTERVAL,
+                range=(MIN_QUIET_INTERVAL, MAX_QUIET_INTERVAL),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_ARM_PERCENT,
+                category="live",
+                category_label="Turntable and live inputs",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_ARM_PERCENT,
+                range=(MIN_ARM_PERCENT, MAX_ARM_PERCENT),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_ARM_OFFSET,
+                category="live",
+                category_label="Turntable and live inputs",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_ARM_OFFSET,
+                range=(MIN_ARM_OFFSET, MAX_ARM_OFFSET),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_END_MARGIN,
+                category="live",
+                category_label="Turntable and live inputs",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_END_MARGIN,
+                range=(MIN_END_MARGIN, MAX_END_MARGIN),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_IDLE_INTERVAL,
+                category="live",
+                category_label="Turntable and live inputs",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_IDLE_INTERVAL,
+                range=(MIN_IDLE_INTERVAL, MAX_IDLE_INTERVAL),
                 required=False,
                 advanced=True,
             ),
             ConfigEntry(
                 key=CONF_LIVE_FALLBACK,
+                category="live",
+                category_label="Turntable and live inputs",
                 type=ConfigEntryType.BOOLEAN,
                 default_value=DEFAULT_LIVE_FALLBACK,
                 required=False,
             ),
             ConfigEntry(
+                key=CONF_RADIO,
+                category="radio",
+                category_label="Radio",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_RADIO,
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_RADIO_GAP_DROP,
+                category="radio",
+                category_label="Radio",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_RADIO_GAP_DROP,
+                range=(MIN_GAP_DROP_DB, MAX_GAP_DROP_DB),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_TALK_FALLBACK,
+                category="radio",
+                category_label="Radio",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_TALK_FALLBACK,
+                required=False,
+            ),
+            ConfigEntry(
                 key=CONF_TALK_MISSES,
+                category="radio",
+                category_label="Radio",
                 type=ConfigEntryType.INTEGER,
                 default_value=DEFAULT_TALK_MISSES,
                 range=(MIN_TALK_MISSES, MAX_TALK_MISSES),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_SPEECH_ENTER,
+                category="radio",
+                category_label="Radio",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_SPEECH_ENTER,
+                range=(MIN_SPEECH_ENTER, MAX_SPEECH_ENTER),
+                required=False,
+                advanced=True,
+            ),
+            ConfigEntry(
+                key=CONF_DUMP,
+                category="diagnostics",
+                category_label="Diagnostics",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_DUMP,
                 required=False,
                 advanced=True,
             ),
@@ -397,6 +561,20 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         state.settled_offset = float(
             self.get_config_value(CONF_SETTLED_OFFSET, DEFAULT_SETTLED_OFFSET)
         )
+        state.quiet_interval = float(
+            self.get_config_value(CONF_QUIET_INTERVAL, DEFAULT_QUIET_INTERVAL)
+        )
+        state.arm_percent = float(
+            self.get_config_value(CONF_ARM_PERCENT, DEFAULT_ARM_PERCENT)
+        )
+        state.arm_offset = float(
+            self.get_config_value(CONF_ARM_OFFSET, DEFAULT_ARM_OFFSET)
+        )
+        state.deep_gap_db = float(self.get_config_value(CONF_DEEP_GAP, DEFAULT_DEEP_GAP))
+        state.end_margin = float(self.get_config_value(CONF_END_MARGIN, DEFAULT_END_MARGIN))
+        state.idle_interval = float(
+            self.get_config_value(CONF_IDLE_INTERVAL, DEFAULT_IDLE_INTERVAL)
+        )
         state.silence_dbfs = float(
             self.get_config_value(CONF_SILENCE, DEFAULT_SILENCE_DBFS) or DEFAULT_SILENCE_DBFS
         )
@@ -414,7 +592,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             state.channels,
             state.sample_width,
             float_samples=state.float_samples,
-            drop_db=float(self.get_config_value(CONF_GAP_DROP, DEFAULT_GAP_DROP_DB)),
+            drop_db=self._gap_drop_for(state),
             long_gap_seconds=float(
                 self.get_config_value(CONF_GAP_RESET, DEFAULT_GAP_RESET_SECONDS)
             ),
@@ -455,6 +633,16 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         if streamdetails.media_type == MediaType.RADIO:
             if not self.get_config_value(CONF_RADIO, DEFAULT_RADIO):
                 return False
+            if getattr(streamdetails, "stream_metadata", None) is not None:
+                # Music Assistant keeps a station's own titles and discards what an
+                # analysis provider reports (see _has_own_metadata), so analysing it
+                # would spend Shazam requests and CPU on an answer nobody can see.
+                self.logger.info(
+                    "Not recognising %s: the station sends its own titles, which Music "
+                    "Assistant prefers over anything recognised here",
+                    session_id,
+                )
+                return False
         elif streamdetails.media_type != MediaType.AUDIO_SOURCE:
             return False
         if audio_format.bit_depth not in SUPPORTED_BIT_DEPTHS:
@@ -479,12 +667,18 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             )
         )
         sample_width = max(1, audio_format.bit_depth // 8)
-        content_type = str(audio_format.content_type)
-        is_float = "F32" in content_type or "FLOAT" in content_type
+        content_type = str(audio_format.content_type).lower()
+        # ContentType formats itself as its lowercase value ("f32le"), so an
+        # upper-case test never matched and a float source was downconverted as
+        # if it were 32-bit int: every float read as its exponent bits, pinning
+        # the level near -6 dBFS with a large DC offset.
+        is_float = "f32" in content_type or "float" in content_type
         consensus = int(self.get_config_value(CONF_CONSENSUS, DEFAULT_CONSENSUS) or 1)
         interval = float(self.get_config_value(CONF_INTERVAL, DEFAULT_INTERVAL) or DEFAULT_INTERVAL)
-        gap_drop = float(self.get_config_value(CONF_GAP_DROP, DEFAULT_GAP_DROP_DB))
+        gap_drop = self._gap_drop_for(streamdetails)
         reset_gap = float(self.get_config_value(CONF_GAP_RESET, DEFAULT_GAP_RESET_SECONDS))
+        deep_gap = float(self.get_config_value(CONF_DEEP_GAP, DEFAULT_DEEP_GAP))
+        end_margin = float(self.get_config_value(CONF_END_MARGIN, DEFAULT_END_MARGIN))
         fast_interval = min(
             float(self.get_config_value(CONF_FAST_INTERVAL, DEFAULT_FAST_INTERVAL)),
             interval,
@@ -519,11 +713,22 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 float_samples=is_float,
                 drop_db=gap_drop,
                 long_gap_seconds=reset_gap,
+                deep_gap_db=deep_gap,
             ),
             fast_relock=bool(self.get_config_value(CONF_FAST_RELOCK, DEFAULT_FAST_RELOCK)),
             fast_relock_offset=fast_offset,
             fast_interval=fast_interval,
             settled_offset=settled_offset,
+            quiet_interval=float(
+                self.get_config_value(CONF_QUIET_INTERVAL, DEFAULT_QUIET_INTERVAL)
+            ),
+            arm_percent=float(self.get_config_value(CONF_ARM_PERCENT, DEFAULT_ARM_PERCENT)),
+            arm_offset=float(self.get_config_value(CONF_ARM_OFFSET, DEFAULT_ARM_OFFSET)),
+            deep_gap_db=deep_gap,
+            end_margin=end_margin,
+            idle_interval=float(
+                self.get_config_value(CONF_IDLE_INTERVAL, DEFAULT_IDLE_INTERVAL)
+            ),
             radio=streamdetails.media_type == MediaType.RADIO,
             talk_fallback=bool(self.get_config_value(CONF_TALK_FALLBACK, DEFAULT_TALK_FALLBACK)),
             live_fallback=bool(self.get_config_value(CONF_LIVE_FALLBACK, DEFAULT_LIVE_FALLBACK)),
@@ -532,9 +737,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             ),
             recent=deque(maxlen=max(1, consensus)),
         )
-        if self._speech_wanted(streamdetails) and self._has_memory_for_speech(session_id):
-            state.speech = self._make_gate(state)
-            self.logger.debug("Speech detection is on for %s", session_id)
+        # Speech detection is built lazily, on the first report Music Assistant
+        # accepts: a station that turns out to have its own titles is refused at
+        # that point, and loading a gigabyte of CLAP first would be wasted.
         self._state[session_id] = state
         state.task = self.mass.create_task(self._recognise(session_id, state))
         self.logger.info(
@@ -608,6 +813,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     def _on_segment_event(self, session_id: str, state: _SessionState, event: SegmentEvent) -> None:
         """React to a gap in the input without touching the network."""
+        if event.kind is SegmentEventKind.LEVEL_RISE:
+            # Nothing is in flight to cancel: just wake the loop so the new audio
+            # is looked at instead of waiting out the quiet interval.
+            self.logger.debug("Level rose on %s", session_id)
+            state.idle = False
+            state.wake.set()
+            return
         if event.kind is SegmentEventKind.GAP_START:
             # Whatever is in flight is about the audio before the gap.
             state.generation += 1
@@ -741,6 +953,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 state.misses = 0
                 if self._accept(state, result):
                     self._report(session_id, state, result)
+                    await self._note_track(state, result)
             next_due = time.monotonic() + self._interval_for(state, result)
 
     @staticmethod
@@ -816,20 +1029,159 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         to change.
         """
         quick = min(state.fast_interval, state.interval)
+        if result is None and state.idle:
+            # The card shows the source name and nothing is playing: stop asking
+            # until the level rises again.
+            return state.idle_interval
         if result is None:
             # One more quick answer decides whether this is an advert or a gap
             # in Shazam's knowledge; after that, wait out the normal interval.
             if state.misses < state.talk_after_misses:
                 return quick
             return state.interval
-        if state.reported is None or result.identity != state.reported:
+        if state.reported is None or self._track_family(
+            result.identity
+        ) != self._track_family(state.reported):
             return quick
         if len(state.recent) < (state.recent.maxlen or 1):
             return quick
         offset = result.offset_seconds
         if offset is None or offset < state.settled_offset:
             return quick
-        return state.interval
+        # With the track length known, the middle of a track needs only an
+        # occasional confirmation; from the arm point on, ask quickly so a gap,
+        # a DJ break or the next song is caught straight away.
+        position = self._track_position(state)
+        chosen = state.interval
+        if position is not None and state.track_duration:
+            arm_at = state.track_duration * state.arm_percent / 100.0
+            if position >= arm_at:
+                chosen = quick
+            else:
+                # Never sleep past the arm point, nor past the moment the track
+                # must have ended: a 90 s wait scheduled 7 s before the last
+                # fifth is how a new song stayed unnamed for a minute and a half.
+                ends_at = state.track_duration - state.end_margin
+                chosen = max(
+                    1.0,
+                    min(max(state.interval, state.quiet_interval), arm_at - position, ends_at - position),
+                )
+        elif position is not None and state.arm_offset > 0:
+            # Library does not know this record, so arm after a fixed offset:
+            # most album tracks are underway long before it.
+            if position >= state.arm_offset:
+                chosen = quick
+            else:
+                chosen = max(
+                    1.0,
+                    min(max(state.interval, state.quiet_interval), state.arm_offset - position),
+                )
+        self.logger.debug(
+            "Cadence: offset %.0fs, position %.0fs of %.0fs (arm at %.0fs) -> next in %.0fs",
+            offset,
+            position if position is not None else -1.0,
+            state.track_duration or 0.0,
+            (state.track_duration or 0.0) * state.arm_percent / 100.0,
+            chosen,
+        )
+        return chosen
+
+    @staticmethod
+    def _track_position(state: _SessionState) -> float | None:
+        """Return the estimated position in the recognised track, in seconds."""
+        if state.track_offset is None or state.track_started_at is None:
+            return None
+        return state.track_offset + (time.monotonic() - state.track_started_at)
+
+    @staticmethod
+    def _track_family(identity: tuple[str, str]) -> tuple[str, str]:
+        """
+        Return the key that groups catalogue variants of one recording.
+
+        Shazam alternates between entries like "Move on Up" and "Move on Up
+        (Extended Version)" for the same audio, so the cadence must survive a
+        flip; otherwise every answer restarts the position and nothing settles.
+        """
+        title, artist = identity
+        # Compare the recording, not the catalogue entry: punctuation, bracketed
+        # editions and remaster tags differ between entries for the same audio
+        # ("Have You Ever Seen the Rain?" vs "... The Rain (2021 Remaster)").
+        title = re.sub(r"[\[(].*?[\])]", " ", title.casefold())
+        title = re.sub(
+            r"\b(remaster(ed)?|deluxe|expanded|edition|version|reissue|anniversary)\b",
+            " ",
+            title,
+        )
+        title = re.sub(r"[^\w\s]", " ", title)
+        title = " ".join(title.split())
+        artist = " ".join(re.sub(r"[^\w\s]", " ", artist.casefold()).split())
+        return (title, artist)
+
+    async def _note_track(self, state: _SessionState, result: Recognition) -> None:
+        """
+        Re-anchor the track position and look its length up once per track.
+
+        Shazam reports where the window sits in its reference recording, so
+        that offset plus the time since the answer gives the position without
+        asking again.
+        """
+        family = self._track_family(result.identity)
+        fresh = family != state.track_key
+        if fresh:
+            state.track_key = family
+            state.track_duration = None
+        if result.offset_seconds is not None:
+            state.track_offset = result.offset_seconds
+            state.track_started_at = time.monotonic()
+        candidates = await self._track_candidates(result)
+        state.track_duration = self._pick_duration(
+            candidates, result.offset_seconds, keep=state.track_duration
+        )
+        if fresh and state.track_duration:
+            self.logger.debug(
+                "Track length for %s is %.0fs", result.title, state.track_duration
+            )
+
+    @staticmethod
+    def _pick_duration(
+        candidates: list[float], offset: float | None, keep: float | None = None
+    ) -> float | None:
+        """
+        Choose the catalogue length that still contains the matched offset.
+
+        A long track has several catalogue entries — an edit and the full
+        version — and the match says which one it is, because the offset cannot
+        sit past the end of the recording that is playing.
+        """
+        offset = max(offset or 0.0, 0.0)
+        if keep is not None and keep > offset + 1.0:
+            return keep
+        later = sorted(length for length in candidates if length > offset + 1.0)
+        if later:
+            return later[0]
+        return max(candidates) if candidates else keep
+
+    async def _track_candidates(self, result: Recognition) -> list[float]:
+        """Return every library length for this track, cached per recognised track."""
+        if result.identity in self._duration_cache:
+            return self._duration_cache[result.identity] or []
+        lengths: list[float] = []
+        try:
+            found = await self.mass.music.search(
+                f"{result.title} {result.artist}".strip(),
+                media_types=[MediaType.TRACK],
+                limit=5,
+            )
+        except Exception as err:  # noqa: BLE001 - the library may be busy or empty
+            self.logger.debug("Could not look up the length of %s: %s", result.title, err)
+        else:
+            lengths = sorted({
+                float(track.duration)
+                for track in (found.tracks or [])
+                if track.duration and float(track.duration) > 1.0
+            })
+        self._duration_cache[result.identity] = lengths
+        return lengths
 
     def _has_memory_for_speech(self, session_id: str) -> bool:
         """
@@ -864,16 +1216,42 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         domain = str(streamdetails.provider).split("--")[0]
         return domain in self.CAST_PROVIDERS
 
-    @staticmethod
-    def _make_gate(state: _SessionState) -> SpeechGate:
+    def _gap_drop_for(self, source: object) -> float:
+        """
+        Return how far below the programme a gap sits, for this kind of source.
+
+        A radio station's own dynamics move 10 dB and more, so the same threshold
+        that correctly finds the groove between two vinyl tracks reports a dozen
+        spurious gaps an hour on air. The two are separate settings.
+        """
+        radio = getattr(source, "media_type", None) == MediaType.RADIO or getattr(
+            source, "radio", False
+        )
+        key = CONF_RADIO_GAP_DROP if radio else CONF_GAP_DROP
+        default = DEFAULT_RADIO_GAP_DROP if radio else DEFAULT_GAP_DROP_DB
+        return float(self.get_config_value(key, default))
+
+    def _enable_speech(self, session_id: str, state: _SessionState) -> None:
+        """Start speech detection once a report has been accepted for this session."""
+        if state.speech is not None or state.speech_disabled:
+            return
+        if not self._speech_wanted(state.streamdetails):
+            return
+        if not self._has_memory_for_speech(session_id):
+            return
+        state.speech = self._make_gate(state)
+        self.logger.debug("Speech detection is on for %s", session_id)
+
+    def _make_gate(self, state: _SessionState) -> SpeechGate:
         """Build a session buffer for the audio format the source delivers."""
         is_radio = state.streamdetails.media_type == MediaType.RADIO
+        enter = float(self.get_config_value(CONF_SPEECH_ENTER, DEFAULT_SPEECH_ENTER))
         return SpeechGate(
             state.sample_rate,
             state.channels,
             state.sample_width,
             float_samples=state.float_samples,
-            tracker=SpeechTracker(enter_seconds=enter_seconds_for(is_radio)),
+            tracker=SpeechTracker(enter_seconds=enter_seconds_for(is_radio, enter)),
         )
 
     async def _speech_classifier(self) -> ClapClassifier:
@@ -916,6 +1294,14 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         self._note_inference(session_id, state, elapsed)
         transition = gate.update(verdict.kind)
         if transition == "speech_start":
+            if self._likely_vocal(state):
+                # A song with vocals reads as speech for a few seconds; while we
+                # know we are inside a recognised track, that is not a break.
+                self.logger.debug(
+                    "Speech on %s ignored: %.0fs into a known track", session_id,
+                    self._track_position(state) or 0.0,
+                )
+                return
             state.speech_frozen = True
             state.generation += 1
             self._cancel_request(state)
@@ -923,6 +1309,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         elif transition == "speech_end":
             state.speech_frozen = False
             state.wake.set()
+
+    def _likely_vocal(self, state: _SessionState) -> bool:
+        """Return whether a speech verdict lands in the middle of a known track."""
+        position = self._track_position(state)
+        if position is None or not state.track_duration:
+            return False
+        return position < state.track_duration * state.arm_percent / 100.0
 
     def _note_inference(self, session_id: str, state: _SessionState, elapsed: float) -> None:
         """Disable speech detection when this host cannot keep up with it."""
@@ -1026,6 +1419,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         """
         if state.reported is None:
             return
+        if not state.radio and state.idle:
+            # Already given up on this stretch of silence; do not re-announce it.
+            return
         if state.radio:
             if not state.talk_fallback or state.misses < state.talk_after_misses:
                 return
@@ -1035,6 +1431,11 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             session_id, state, f"nothing matched in {state.misses} attempts in a row"
         )
         state.relock_single = True
+        if not state.radio:
+            # A record that has ended leaves nothing to recognise: stop asking
+            # every interval and wait for the level to rise again.
+            state.idle = True
+            self.logger.debug("Nothing playing on %s: backing off to %.0fs", session_id, state.idle_interval)
 
     def _accept(self, state: _SessionState, result: Recognition) -> bool:
         """
@@ -1095,7 +1496,10 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     def _report(self, session_id: str, state: _SessionState, result: Recognition) -> None:
         """Report the recognised track, and stop when the stream refuses the report."""
-        same_track = state.reported == result.identity
+        state.idle = False
+        same_track = state.reported is not None and self._track_family(
+            state.reported
+        ) == self._track_family(result.identity)
         if same_track and not state.show_position:
             return
         elapsed: int | None = None
@@ -1119,10 +1523,18 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         )
         if not self.report_stream_metadata(session_id, metadata):
             state.stopped = True
-            self.logger.info(
-                "Stopped recognising %s: the stream reports its own metadata", session_id
-            )
+            if state.radio:
+                self.logger.info(
+                    "Stopped recognising %s: Music Assistant keeps a station's own titles, "
+                    "even one that never changes, so a recognised track cannot be shown",
+                    session_id,
+                )
+            else:
+                self.logger.info(
+                    "Stopped recognising %s: the stream reports its own metadata", session_id
+                )
             return
         if not same_track:
             self.logger.info("Recognised: %s - %s", result.artist, result.title)
         state.reported = result.identity
+        self._enable_speech(session_id, state)

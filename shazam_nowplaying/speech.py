@@ -244,9 +244,11 @@ def available_memory_mb() -> int | None:
     return headroom
 
 
-def enter_seconds_for(is_radio: bool) -> float:
+def enter_seconds_for(is_radio: bool, radio_seconds: float | None = None) -> float:
     """Return how long a speech verdict must hold for this kind of source."""
-    return DEFAULT_ENTER_SECONDS if is_radio else LIVE_ENTER_SECONDS
+    if not is_radio:
+        return LIVE_ENTER_SECONDS
+    return DEFAULT_ENTER_SECONDS if radio_seconds is None else radio_seconds
 
 
 def is_speech(margin: float, bias: float = DEFAULT_SPEECH_BIAS) -> bool:

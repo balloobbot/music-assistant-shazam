@@ -157,3 +157,82 @@ def test_a_fade_that_stays_down_is_a_gap() -> None:
 
     assert SegmentEventKind.GAP_START in [event.kind for event in events]
     assert SegmentEventKind.GAP_END in [event.kind for event in events]
+
+def test_a_runout_only_eighteen_db_down_still_reads_as_the_end() -> None:
+    """A deck whose run-out sits 18 dB down must still report a deep gap."""
+    import math, struct
+
+    rate, channels, frame = 8000, 2, 0.25
+    samples = int(rate * frame)
+    loud = struct.pack("<h", 12000) * (samples * channels)
+    quiet = struct.pack("<h", 1500) * (samples * channels)  # ~18 dB down
+
+    detector = GapDetector(rate, channels, long_gap_seconds=2.0, deep_gap_db=15.0)
+    events = []
+    for _ in range(40):
+        events.extend(detector.feed(loud))
+    for _ in range(40):
+        events.extend(detector.feed(quiet))
+
+    kinds = [event.kind for event in events]
+    assert SegmentEventKind.GAP_START in kinds
+    assert SegmentEventKind.GAP_LONG in kinds
+
+def test_a_louder_track_wakes_the_caller_without_a_gap() -> None:
+    """A step up to a louder track reports a rise, so nothing waits out the interval."""
+    import struct
+
+    rate, channels, frame = 8000, 2, 0.25
+    samples = int(rate * frame)
+    quiet = struct.pack("<h", 2500) * (samples * channels)
+    loud = struct.pack("<h", 12000) * (samples * channels)
+
+    detector = GapDetector(rate, channels)
+    for _ in range(60):
+        detector.feed(quiet)
+    events = []
+    for _ in range(8):
+        events.extend(detector.feed(loud))
+
+    assert SegmentEventKind.LEVEL_RISE in [event.kind for event in events]
+
+def test_a_pop_in_a_silent_groove_is_not_a_new_track() -> None:
+    """Near silence plus a click must not look like a louder track starting."""
+    import struct
+
+    rate, channels, frame = 8000, 2, 0.25
+    samples = int(rate * frame)
+    silence = struct.pack("<h", 60) * (samples * channels)      # about -55 dBFS
+    swell = struct.pack("<h", 430) * (samples * channels)       # about -38 dBFS, stays below the floor
+    pop = struct.pack("<h", 6000) * (samples * channels)        # a loud click
+
+    detector = GapDetector(rate, channels)
+    for _ in range(40):
+        detector.feed(silence)
+    events = []
+    events.extend(detector.feed(pop))      # a single frame, not programme
+    for _ in range(20):
+        events.extend(detector.feed(swell))
+
+    assert SegmentEventKind.LEVEL_RISE not in [event.kind for event in events]
+
+
+def test_crackle_in_a_runout_does_not_close_the_gap() -> None:
+    """One loud frame inside a quiet run-out must not restart the long-gap timer."""
+    import struct
+
+    rate, channels, frame = 8000, 2, 0.25
+    samples = int(rate * frame)
+    music = struct.pack("<h", 12000) * (samples * channels)
+    quiet = struct.pack("<h", 150) * (samples * channels)     # run-out, about -47 dBFS
+    crackle = struct.pack("<h", 4000) * (samples * channels)  # a single loud frame
+
+    detector = GapDetector(rate, channels, long_gap_seconds=1.0, deep_gap_db=15.0)
+    events = []
+    for _ in range(40):
+        events.extend(detector.feed(music))
+    for index in range(40):
+        events.extend(detector.feed(crackle if index == 8 else quiet))
+
+    kinds = [event.kind for event in events]
+    assert SegmentEventKind.GAP_LONG in kinds

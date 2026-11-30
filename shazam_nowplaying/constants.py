@@ -14,11 +14,19 @@ CONF_RADIO: Final[str] = "radio"
 CONF_SOURCE_LABEL: Final[str] = "source_label"
 CONF_FAST_INTERVAL: Final[str] = "fast_interval"
 CONF_SETTLED_OFFSET: Final[str] = "settled_offset"
+CONF_QUIET_INTERVAL: Final[str] = "quiet_interval"
+CONF_ARM_OFFSET: Final[str] = "arm_offset_seconds"
+CONF_ARM_PERCENT: Final[str] = "arm_percent"
 CONF_GAP_RESET: Final[str] = "gap_reset_seconds"
+CONF_DEEP_GAP: Final[str] = "deep_gap_db"
+CONF_END_MARGIN: Final[str] = "end_margin_seconds"
+CONF_IDLE_INTERVAL: Final[str] = "idle_interval"
 CONF_GAP_DROP: Final[str] = "gap_drop_db"
+CONF_RADIO_GAP_DROP: Final[str] = "radio_gap_drop_db"
 CONF_FAST_RELOCK: Final[str] = "fast_relock"
 CONF_FAST_RELOCK_OFFSET: Final[str] = "fast_relock_max_offset"
 CONF_SPEECH: Final[str] = "speech_detection"
+CONF_SPEECH_ENTER: Final[str] = "speech_enter_seconds"
 CONF_LIVE_FALLBACK: Final[str] = "live_no_match_fallback"
 CONF_DUMP: Final[str] = "dump_window"
 CONF_TALK_FALLBACK: Final[str] = "radio_talk_fallback"
@@ -64,6 +72,19 @@ DEFAULT_SHOW_POSITION: Final[bool] = False
 # reported track is over, so the card falls back to the name of the source. Eight
 # seconds leaves the ordinary gap between two tracks alone, which is 4 to 6 s on
 # a pressing.
+DEFAULT_DEEP_GAP: Final[int] = 15
+MIN_END_MARGIN: Final[int] = 0
+MAX_END_MARGIN: Final[int] = 120
+DEFAULT_END_MARGIN: Final[int] = 15
+MIN_IDLE_INTERVAL: Final[int] = 60
+MAX_IDLE_INTERVAL: Final[int] = 1800
+DEFAULT_IDLE_INTERVAL: Final[int] = 300
+MIN_SPEECH_ENTER: Final[int] = 3
+MAX_SPEECH_ENTER: Final[int] = 20
+DEFAULT_SPEECH_ENTER: Final[int] = 6
+DEFAULT_RADIO_GAP_DROP: Final[int] = 15
+MIN_DEEP_GAP: Final[int] = 8
+MAX_DEEP_GAP: Final[int] = 40
 DEFAULT_GAP_RESET_SECONDS: Final[int] = 8
 MIN_GAP_RESET_SECONDS: Final[int] = 0
 MAX_GAP_RESET_SECONDS: Final[int] = 60
@@ -85,6 +106,15 @@ MAX_FAST_RELOCK_OFFSET: Final[int] = 120
 # the start of a track — ask again sooner, so a change is confirmed in one quick
 # poll instead of waiting out the full interval.
 DEFAULT_FAST_INTERVAL: Final[int] = 12
+MIN_QUIET_INTERVAL: Final[int] = 10
+MAX_QUIET_INTERVAL: Final[int] = 600
+DEFAULT_QUIET_INTERVAL: Final[int] = 90
+MIN_ARM_PERCENT: Final[int] = 50
+MAX_ARM_PERCENT: Final[int] = 95
+DEFAULT_ARM_PERCENT: Final[int] = 80
+MIN_ARM_OFFSET: Final[int] = 0
+MAX_ARM_OFFSET: Final[int] = 900
+DEFAULT_ARM_OFFSET: Final[int] = 180
 MIN_FAST_INTERVAL: Final[int] = 5
 MAX_FAST_INTERVAL: Final[int] = 60
 
