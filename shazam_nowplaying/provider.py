@@ -142,6 +142,7 @@ class _SessionState:
     last_flat_warning: float = 0.0
     last_level: float | None = None
     last_peak: float = -120.0
+    last_dc: float = -120.0
     last_clip: float = 0.0
     misses: int = 0
     relock_single: bool = False
@@ -334,6 +335,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                     "label": state.label,
                     "level_dbfs": None if state.last_level is None else round(state.last_level, 1),
                     "peak_dbfs": round(state.last_peak, 1),
+                    "dc_dbfs": round(state.last_dc, 1),
                     "clipped_share": round(state.last_clip, 4),
                     "misses_in_a_row": state.misses,
                     "showing_source_name": state.reported is None,
@@ -688,18 +690,21 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 self.logger.debug("Skipping %s: %.1f dBFS is below the gate", session_id, level)
                 next_due = time.monotonic() + state.interval
                 continue
-            peak_dbfs, clipped = self._peak_and_clip(sample)
+            peak_dbfs, dc_dbfs, clipped = self._window_stats(sample)
             state.last_level = level
             state.last_peak = peak_dbfs
+            state.last_dc = dc_dbfs
             state.last_clip = clipped
             self._note_level(state, level, peak_dbfs, clipped)
             self.logger.log(
                 VERBOSE_LOG_LEVEL,
-                "Asking Shazam about the last %.0fs of %s (%.1f dBFS, peak %.1f, %.2f%% clipped)",
+                "Asking Shazam about the last %.0fs of %s "
+                "(%.1f dBFS, peak %.1f, dc %.1f, %.2f%% clipped)",
                 state.window,
                 session_id,
                 level,
                 peak_dbfs,
+                dc_dbfs,
                 clipped * 100.0,
             )
             asked, result = await self._ask(state, sample)
@@ -918,23 +923,25 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         )
 
     @staticmethod
-    def _peak_and_clip(sample: bytes) -> tuple[float, float]:
+    def _window_stats(sample: bytes) -> tuple[float, float, float]:
         """
-        Return the peak in dBFS and the share of samples sitting at full scale.
+        Return the peak, the DC offset and the clipped share of a window.
 
-        A peak of 0 dBFS with a non-zero clip share is the signature of an ADC
-        that is being driven too hard: the waveform is squared off before it ever
-        reaches the server, and no digital gain can bring the dynamics back.
+        A peak at full scale with a clip share means the source is driven too
+        hard. A large DC offset with a tiny crest factor means the samples were
+        read with the wrong signedness: unsigned 16-bit taken as signed sits half
+        way up the scale and swamps the music, which looks like a flat level.
         """
         import numpy as np  # noqa: PLC0415 - the provider already runs with numpy
 
         samples = np.frombuffer(sample, dtype="<i2")
         if samples.size == 0:
-            return -120.0, 0.0
+            return -120.0, -120.0, 0.0
         peak = int(np.abs(samples).max()) / 32768.0
+        mean = abs(float(samples.mean())) / 32768.0
         clipped = float(np.count_nonzero(np.abs(samples) >= 32760)) / samples.size
-        peak_dbfs = 20.0 * math.log10(peak) if peak > 0 else -120.0
-        return peak_dbfs, clipped
+        to_db = lambda value: 20.0 * math.log10(value) if value > 0 else -120.0  # noqa: E731
+        return to_db(peak), to_db(mean), clipped
 
     @staticmethod
     def _is_flat(levels: deque[float]) -> bool:

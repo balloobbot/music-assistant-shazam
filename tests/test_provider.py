@@ -652,6 +652,7 @@ async def test_diagnostics_report_the_input_health() -> None:
     diagnostics = await provider.get_diagnostics()
     session = diagnostics["sessions"][session_id]
     assert session["peak_dbfs"] > -20
+    assert session["dc_dbfs"] < -20
     assert session["clipped_share"] == 0.0
     assert session["showing_source_name"] is False
     await provider.cancel(session_id)
@@ -662,14 +663,20 @@ def test_peak_and_clip_are_measured() -> None:
     provider = _provider()
 
     quiet = struct.pack("<h", 1000) * 480
-    peak, clipped = provider._peak_and_clip(quiet)
+    peak, mean, clipped = provider._window_stats(quiet)
     assert peak < -20
     assert clipped == 0.0
 
     loud = struct.pack("<h", 32767) * 480
-    peak, clipped = provider._peak_and_clip(loud)
+    peak, mean, clipped = provider._window_stats(loud)
     assert peak > -0.1
     assert clipped == 1.0
+
+    offset = struct.pack("<h", 16384) * 480  # half scale, no music
+    peak, mean, clipped = provider._window_stats(offset)
+    assert -6.1 < peak < -5.9
+    assert -6.1 < mean < -5.9
+    assert clipped == 0.0
 
 
 def test_an_unsettled_answer_is_checked_again_quickly() -> None:
