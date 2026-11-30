@@ -1,10 +1,10 @@
-# ruff: noqa: T201, INP001, S603, S404
+# ruff: noqa: T201, INP001, S603, S607, C901, PLR0912, PLR0915, PLW2901
 """
 Replay a recording through the detection half of the provider, off the air.
 
 This is the offline twin of a live session: it decodes a file to the same PCM the
 provider receives, runs the same `GapDetector` and the same 250 ms frame
-arithmetic, and — optionally — asks Shazam about the same 12 s windows at the same
+arithmetic, and - optionally - asks Shazam about the same 12 s windows at the same
 offsets, so a tuning change can be judged against a recording instead of against
 an hour of live radio.
 
@@ -27,17 +27,16 @@ import argparse
 import asyncio
 import contextlib
 import json
-import math
 import pathlib
 import re
 import subprocess
 import sys
-from typing import Iterator
+from collections.abc import Iterator
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
-from shazam_nowplaying.recognizer import identify  # noqa: E402
-from shazam_nowplaying.segmenter import GapDetector, SegmentEventKind  # noqa: E402
+from shazam_nowplaying.recognizer import identify
+from shazam_nowplaying.segmenter import GapDetector, SegmentEventKind
 
 RATE = 48000
 CHANNELS = 2
@@ -46,11 +45,22 @@ BYTES_PER_SECOND = RATE * CHANNELS * 2
 
 def decode(path: str) -> Iterator[bytes]:
     """Yield one second of s16 stereo PCM at a time, decoded by ffmpeg."""
-    process = subprocess.Popen(  # noqa: S603
+    process = subprocess.Popen(
         [
-            "ffmpeg", "-v", "quiet", "-i", path,
-            "-f", "s16le", "-acodec", "pcm_s16le",
-            "-ar", str(RATE), "-ac", str(CHANNELS), "-",
+            "ffmpeg",
+            "-v",
+            "quiet",
+            "-i",
+            path,
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ar",
+            str(RATE),
+            "-ac",
+            str(CHANNELS),
+            "-",
         ],
         stdout=subprocess.PIPE,
     )
@@ -105,7 +115,9 @@ def matches(label: str, title: str, artist: str) -> bool:
         return False
     # A label is usually "Artist - Title"; the answer splits it, so accept either
     # side appearing in the other, or a long shared prefix.
-    parts = [normalise(part) for part in re.split(r"\s+[-–—]\s+", label) if part.strip()]
+    parts = [
+        normalise(part) for part in re.split(r"\s+(?:-|\u2013|\u2014)\s+", label) if part.strip()
+    ]
     if any(part and (part in got or got in part) for part in parts):
         return True
     return want in got or got in want
@@ -190,16 +202,13 @@ async def run(args: argparse.Namespace) -> int:
         if latencies:
             ordered = sorted(latencies)
             print(
-                "latency     : median %.2fs  p90 %.2fs  max %.2fs"
-                % (
-                    ordered[len(ordered) // 2],
-                    ordered[min(len(ordered) - 1, int(len(ordered) * 0.9))],
-                    ordered[-1],
-                )
+                f"latency     : median {ordered[len(ordered) // 2]:.2f}s  "
+                f"p90 {ordered[min(len(ordered) - 1, int(len(ordered) * 0.9))]:.2f}s  "
+                f"max {ordered[-1]:.2f}s"
             )
         if judged:
             print(f"accuracy    : {correct}/{judged} ({100.0 * correct / judged:.0f}%)")
-        for line in wrong[:args.max_wrong]:
+        for line in wrong[: args.max_wrong]:
             print(f"  wrong     : {line}")
     return 0
 
@@ -226,7 +235,9 @@ def main() -> int:
         help="wall seconds between requests (default 5; 0 hammers Shazam and gets throttled)",
     )
     parser.add_argument("--gap-drop", type=float, default=10.0, help="gap_drop_db (default 10)")
-    parser.add_argument("--gap-reset", type=float, default=8.0, help="gap_reset_seconds (default 8)")
+    parser.add_argument(
+        "--gap-reset", type=float, default=8.0, help="gap_reset_seconds (default 8)"
+    )
     parser.add_argument("--max-wrong", type=int, default=10, help="how many mismatches to print")
     args = parser.parse_args()
     return asyncio.run(run(args))

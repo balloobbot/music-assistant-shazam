@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import math
-import time
 import struct
+import time
 from array import array
 from collections import deque
 from types import SimpleNamespace
@@ -37,6 +37,7 @@ from music_assistant_models.media_items import AudioFormat
 from music_assistant_models.provider import ProviderManifest
 from music_assistant_models.streamdetails import StreamDetails, StreamMetadata
 
+from shazam_nowplaying.constants import CONF_GAP_DROP, CONF_RADIO_GAP_DROP, CONF_SPEECH
 from shazam_nowplaying.provider import ShazamNowPlayingProvider
 from shazam_nowplaying.recognizer import Recognition
 
@@ -902,23 +903,25 @@ def test_speech_mid_track_is_ignored() -> None:
     """A vocal inside a known track must not be treated as a station talking."""
     provider = _provider()
     state: Any = SimpleNamespace(
-        track_offset=60.0, track_started_at=time.monotonic(),
-        track_duration=240.0, arm_percent=80.0,
+        track_offset=60.0,
+        track_started_at=time.monotonic(),
+        track_duration=240.0,
+        arm_percent=80.0,
     )
-    assert provider._likely_vocal(state) is True          # 25 % in
+    assert provider._likely_vocal(state) is True  # 25 % in
 
-    state.track_offset = 200.0                             # past the arm point
+    state.track_offset = 200.0  # past the arm point
     state.track_started_at = time.monotonic()
     assert provider._likely_vocal(state) is False
 
-    state.track_duration = None                            # length unknown
+    state.track_duration = None  # length unknown
     assert provider._likely_vocal(state) is False
 
 
 def test_catalogue_variants_of_one_recording_are_one_track() -> None:
     """Punctuation and remaster tags must not split a recording in two."""
     family = ShazamNowPlayingProvider._track_family
-    # identity is (title, artist)
+    # The identity tuple is (title, artist).
     a = ("Have You Ever Seen the Rain?", "Creedence Clearwater Revival")
     b = ("Have You Ever Seen The Rain (2021 Remaster)", "CREEDENCE CLEARWATER REVIVAL")
     c = ("Move on Up (Extended Version)", "Curtis Mayfield")
@@ -931,8 +934,6 @@ def test_catalogue_variants_of_one_recording_are_one_track() -> None:
 
 def test_radio_and_a_record_use_different_gap_thresholds() -> None:
     """A station's dynamics are not a vinyl groove; the two thresholds differ."""
-    from shazam_nowplaying.constants import CONF_GAP_DROP, CONF_RADIO_GAP_DROP
-
     provider = _provider()
     _set_config(provider, **{CONF_GAP_DROP: 10.0, CONF_RADIO_GAP_DROP: 15.0})
 
@@ -942,8 +943,6 @@ def test_radio_and_a_record_use_different_gap_thresholds() -> None:
 
 async def test_settings_start_with_the_speech_switch_and_are_grouped() -> None:
     """The speech switch comes first; the groups run general, live, radio, diagnostics."""
-    from shazam_nowplaying.constants import CONF_SPEECH
-
     provider = _provider(FakeMass())
     entries = await provider.get_config_entries()
 
@@ -966,7 +965,9 @@ async def test_a_station_with_its_own_titles_is_not_analysed() -> None:
     """A station that sends titles can never be shown, so do not analyse it at all."""
     prov = _provider(FakeMass())
     details = _streamdetails(MediaType.RADIO)
-    details = details.__class__(**{**details.__dict__, "stream_metadata": StreamMetadata(title="ZAK")})
+    details = details.__class__(
+        **{**details.__dict__, "stream_metadata": StreamMetadata(title="ZAK")}
+    )
 
     assert await prov.start_analysis("zak", details, PCM) is False
     assert "zak" not in prov._state

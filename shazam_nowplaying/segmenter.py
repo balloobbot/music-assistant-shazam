@@ -258,7 +258,9 @@ class GapDetector:
                 events.append(event)
         return tuple(events)
 
-    def _classify(self, frame: bytes) -> SegmentEvent | None:
+    def _classify(  # noqa: C901, PLR0912, PLR0915 - one pass over the states
+        self, frame: bytes
+    ) -> SegmentEvent | None:
         """Compare one frame with the programme and open or close a gap."""
         level = frame_dbfs(frame, self._sample_width, float_samples=self._float_samples)
         start = self._seconds
@@ -309,8 +311,10 @@ class GapDetector:
                 self._rise_frames += 1
             else:
                 self._rise_frames = 0
-            if rising and self._rise_frames >= RISE_HOLD_FRAMES and (
-                self._seconds - self._last_rise >= RISE_COOLDOWN_SECONDS
+            if (
+                rising
+                and self._rise_frames >= RISE_HOLD_FRAMES
+                and (self._seconds - self._last_rise >= RISE_COOLDOWN_SECONDS)
             ):
                 # Louder than everything around it, and for long enough to be
                 # programme: a new track began without a detachable gap.

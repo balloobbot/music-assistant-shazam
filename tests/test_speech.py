@@ -144,8 +144,6 @@ def test_the_gate_keeps_only_the_newest_audio() -> None:
 
 def test_the_radio_speech_threshold_can_be_raised() -> None:
     """Radio uses the configured threshold; a live input keeps its eight seconds."""
-    from shazam_nowplaying.speech import enter_seconds_for
-
     assert enter_seconds_for(True) == 3.0
     assert enter_seconds_for(True, 6.0) == 6.0
     assert enter_seconds_for(False, 6.0) == 8.0
