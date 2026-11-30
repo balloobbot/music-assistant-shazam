@@ -881,6 +881,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             median,
         )
 
+    @staticmethod
+    def _is_flat(levels: deque[float]) -> bool:
+        """Return whether a full window of levels never moves by even 1 dB."""
+        if len(levels) < (levels.maxlen or 10):
+            return False
+        return (max(levels) - min(levels)) < 1.0
+
     def _note_level(self, state: _SessionState, level: float) -> None:
         """
         Warn, at most every five minutes, when the input never changes level.
@@ -889,11 +896,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         detector nothing to measure and hides a run-out completely.
         """
         state.levels.append(level)
-        if len(state.levels) < (state.levels.maxlen or 1):
+        if not self._is_flat(state.levels) or state.misses < 2:
             return
         spread = max(state.levels) - min(state.levels)
-        if spread >= 1.0 or state.misses < 2:
-            return
         now = time.monotonic()
         if now - state.last_flat_warning < 300.0:
             return

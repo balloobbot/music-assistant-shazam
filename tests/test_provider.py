@@ -628,15 +628,13 @@ async def test_a_live_input_that_matches_nothing_shows_its_name() -> None:
     await provider.cancel(session_id)
 
 
-def test_a_flat_input_is_warned_about() -> None:
+def test_a_flat_input_is_recognised() -> None:
     """A level that never moves is the signature of a clipped or humming input."""
     provider = _provider()
-    state: Any = SimpleNamespace(levels=deque(maxlen=10), misses=2, last_flat_warning=0.0)
 
-    for _ in range(10):
-        provider._note_level(state, -6.0)
-
-    assert state.last_flat_warning > 0
+    assert provider._is_flat(deque([-6.0] * 10, maxlen=10)) is True
+    assert provider._is_flat(deque([-6.0] * 9, maxlen=10)) is False
+    assert provider._is_flat(deque([-6.0, -12.0], maxlen=2)) is False
 
 
 def test_an_unsettled_answer_is_checked_again_quickly() -> None:
