@@ -387,6 +387,10 @@ cleared.
   and leaves the provider polling quickly for most of a long album side.
 - **A recognition that never happens** (an unknown record) cannot arm anything: rules 6 and 7
   need an offset, so the provider stays on `interval`.
+- **The provider does not require aiosendspin 11; a Sendspin *source* does.** This provider needs
+  Music Assistant 2.11 and nothing else. If the turntable reaches Music Assistant as a Sendspin
+  line-in, that path needs aiosendspin 11 on the server (2.11 betas ship 10 and cannot start a
+  source). Radio needs neither, and nothing here checks the version.
 - **The source has one capture owner.** Anything else reading the ADC — a second `arecord`, a
   detector — competes with the player and is not supported.
 - **Shazam is an unofficial API.** Throttling, blocks and breakage are expected risks, not

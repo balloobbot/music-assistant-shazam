@@ -27,7 +27,7 @@ library and stores nothing.
 | Requirement | Why |
 | :-- | :-- |
 | **Music Assistant 2.11 or newer** | the provider uses the audio-analysis live-source hooks (`media_types`, `report_stream_metadata`), which do not exist in 2.10 and earlier |
-| **A server build with aiosendspin 11** for a live input — MA `2.11.0.dev2026112803` or later | earlier 2.11 betas (`2.11.0b11`) cannot start a Sendspin source without local playback: the client logs `Ignoring source start: the client is unavailable or without playback`. Radio recognition is unaffected |
+| **aiosendspin 11** — *only when you analyse a Sendspin line-in*, and **not a requirement of this provider** | if you listen to a turntable that reaches Music Assistant as a Sendspin source, the server must be able to start that source. 2.11 betas (`2.11.0b11`) ship aiosendspin 10 and cannot: the client logs `Ignoring source start: the client is unavailable or without playback`, so no audio arrives and there is nothing to recognise. That is a Music Assistant/Sendspin matter — radio works on any 2.11, and the provider never checks the version |
 | **A live source that allows audio analysis**, or a radio station | Sendspin exposes *Allow audio analysis* per device, on by default; a source with it off is never analysed |
 | **Outbound HTTPS to `shazam.com`** | recognition runs against Shazam's API. No account, key or subscription is needed |
 | `shazamio 0.9.0` (installed automatically) | the recognition library, declared in `manifest.json`; wheels exist for x86_64 and aarch64, so a Pi or an ARM server works |
