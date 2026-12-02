@@ -61,6 +61,8 @@ class FakeMass:
     def __init__(self) -> None:
         """Build the fake controller surface the provider talks to."""
         self.cache = MagicMock()
+        # the server's storage directory, which the diagnostic dump writes under
+        self.storage_path = "/tmp"
         self.get_provider: Any = MagicMock(return_value=None)
         self.players: Any = MagicMock()
         self.streams = MagicMock()
