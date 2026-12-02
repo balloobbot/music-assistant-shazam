@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import math
 import struct
+import tempfile
 import time
 from array import array
 from collections import deque
@@ -62,7 +63,7 @@ class FakeMass:
         """Build the fake controller surface the provider talks to."""
         self.cache = MagicMock()
         # the server's storage directory, which the diagnostic dump writes under
-        self.storage_path = "/tmp"
+        self.storage_path = tempfile.gettempdir()
         self.get_provider: Any = MagicMock(return_value=None)
         self.players: Any = MagicMock()
         self.streams = MagicMock()
