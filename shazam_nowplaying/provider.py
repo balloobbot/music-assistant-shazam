@@ -1274,6 +1274,18 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             classifier = await self._speech_classifier()
             verdict = await asyncio.to_thread(classifier.classify, window)
             elapsed = time.monotonic() - started
+        except ImportError as err:
+            # torch and transformers are the server's, not a requirement of this
+            # provider: a server that drops them must say so, not fail quietly.
+            state.speech_disabled = True
+            state.speech = None
+            self.logger.warning(
+                "Speech detection needs torch and transformers, which this server does not "
+                "ship (%s); leaving %s on recognition only",
+                err,
+                session_id,
+            )
+            return
         except Exception as err:  # noqa: BLE001 - a model failure must not break the session
             state.speech_disabled = True
             state.speech = None
@@ -1375,7 +1387,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         """Write one window to disk so it can be inspected outside the server."""
         state.dumped = True
         try:
-            folder = pathlib.Path("/data/shazam-debug")
+            # Under the server's storage, as other providers do, rather than a
+            # path of our own at the root of /data.
+            folder = pathlib.Path(self.mass.storage_path) / "shazam_nowplaying" / "debug"
             folder.mkdir(parents=True, exist_ok=True)
             name = session_id.rsplit("#", 1)[-1].rsplit("/", 1)[-1] or "window"
             path = folder / f"{name}.wav"

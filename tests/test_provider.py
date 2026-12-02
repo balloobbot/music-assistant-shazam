@@ -985,3 +985,20 @@ async def test_speech_detection_is_not_built_until_a_report_is_accepted() -> Non
     cast("Any", prov)._has_memory_for_speech = lambda _session: True
     prov._enable_speech("castle", state)
     assert state.speech is not None
+
+
+async def test_the_diagnostic_window_lands_under_the_storage_path(tmp_path: Any) -> None:
+    """The dump goes under the server's storage, not a path of its own at the root of /data."""
+    mass = FakeMass()
+    mass.storage_path = str(tmp_path)
+    prov = _provider(mass)
+    prov._shazam = FakeShazam()
+    _set_config(prov, dump_window=True)
+
+    assert await prov.start_analysis("dump", _streamdetails(), PCM) is True
+    state = prov._state["dump"]
+    prov._dump_window("dump#abc123", state, b"\x01\x00" * 4000)
+
+    written = list((tmp_path / "shazam_nowplaying" / "debug").glob("*.wav"))
+    assert written, "no window was written under the storage path"
+    await prov.cancel("dump")

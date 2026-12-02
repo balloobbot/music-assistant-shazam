@@ -9,6 +9,8 @@ import numpy as np
 from shazam_nowplaying.speech import (
     DEFAULT_ENTER_SECONDS,
     LIVE_ENTER_SECONDS,
+    MODEL_ID,
+    MODEL_REVISION,
     SAMPLE_RATE,
     SpeechGate,
     SpeechTracker,
@@ -147,3 +149,10 @@ def test_the_radio_speech_threshold_can_be_raised() -> None:
     assert enter_seconds_for(True) == 3.0
     assert enter_seconds_for(True, 6.0) == 6.0
     assert enter_seconds_for(False, 6.0) == 8.0
+
+
+def test_the_model_is_pinned_to_a_commit() -> None:
+    """The weights are data: a release must not change under a pinned revision."""
+    assert MODEL_ID == "laion/clap-htsat-fused"
+    assert len(MODEL_REVISION) == 40
+    assert all(character in "0123456789abcdef" for character in MODEL_REVISION)

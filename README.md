@@ -8,9 +8,9 @@ library and stores nothing.
 > [!WARNING]
 > **This provider is not light.** Recognition alone costs one Shazam request every 25 seconds
 > and a few megabytes. **Speech detection** — on by default for radio and casts — downloads the
-> CLAP model (about 900 MB) and keeps **about 1 GB of RAM** resident while it is loaded; three
-> concurrent streams measured about 1.1 GB. Those figures come from an **i5-7500T**; a Raspberry
-> Pi or a small NAS has far less headroom. Music Assistant disables the feature on its own below
+> CLAP model (**about 590 MB of weights**) and keeps **about 1 GB of RAM** resident while it is
+> loaded; three concurrent streams measured about 1.1 GB. Those figures come from an **i5-7500T**;
+> a Raspberry Pi or a small NAS has far less headroom. Music Assistant disables the feature on its own below
 > 1200 MB of available memory, and it can be turned off by hand: set **Detect speech with CLAP**
 > to *Off* to keep recognition only.
 
@@ -207,7 +207,14 @@ the radio*. Whichever side wins, with a 3 s margin before the verdict changes.
 - It runs off the audio path: the window is classified in a worker, and a window is
   dropped rather than queued when the worker is busy.
 - One window costs about **0.2 s of CPU** on a four-core host and the model holds
-  roughly **1 GB** while it runs, downloaded on first use into the Hugging Face cache.
+  roughly **1 GB** while it runs. The weights — `laion/clap-htsat-fused`, **Apache-2.0**,
+  about **590 MB** as `model.safetensors` — are downloaded from Hugging Face on first use, at a
+  **pinned revision**, and loaded with `use_safetensors=True`, so nothing is unpickled. No audio
+  is sent there; only the weights come in.
+- `torch` and `transformers` are the **server's own** (Music Assistant ships them for Sonic
+  Analysis), not requirements of this provider: adding them would make every user install
+  ~900 MB for a feature they may never enable. A server without them logs that and leaves the
+  session on recognition only.
 - **Radio and casts by default.** A turntable has no adverts and the vinyl path already
   has gap detection; choose *Every live input* to include it.
 - **Slow hosts switch it off by themselves**: if the median window takes more than 2 s,

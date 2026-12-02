@@ -29,6 +29,10 @@ except ImportError:  # pragma: no cover - only the tools path
     from recognizer import downconvert_to_s16  # type: ignore[no-redef]
 
 MODEL_ID: Final[str] = "laion/clap-htsat-fused"
+# The commit the weights are pinned to. The model is data, not code, and a
+# release must not change under us: this revision is the one whose safetensors
+# were read and measured.
+MODEL_REVISION: Final[str] = "365dea6ef167def6676140ed93bbc43f84dabb28"
 SAMPLE_RATE: Final[int] = 48000
 DEFAULT_WINDOW_SECONDS: Final[float] = 2.0
 # A verdict has to hold this long before it changes what the card shows, so a
@@ -182,8 +186,10 @@ class ClapClassifier:
             if self._model is not None:
                 return
             torch.set_num_threads(max(1, min(4, os.cpu_count() or 4)))
-            processor = ClapProcessor.from_pretrained(self._model_id)
-            model = ClapModel.from_pretrained(self._model_id)
+            processor = ClapProcessor.from_pretrained(self._model_id, revision=MODEL_REVISION)
+            model = ClapModel.from_pretrained(
+                self._model_id, revision=MODEL_REVISION, use_safetensors=True
+            )
             model.eval()
             prompts = MUSIC_PROMPTS + SPEECH_PROMPTS
             inputs = processor(text=list(prompts), return_tensors="pt", padding=True)

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.1 — 2026-12-02
+
+Follow-up to the catalog reading of 0.4.0, which accepted the release and left three suggestions.
+
+- **The diagnostic window is labelled and documented.** *Save one window to disk for diagnosis*
+  now has a label and a description in the settings, and writes under the server's storage
+  (`<storage>/shazam_nowplaying/debug`) instead of a hardcoded `/data/shazam-debug`. It remains
+  off by default and holds a copy of the source audio, which is worth deleting afterwards.
+- **The CLAP weights are pinned and loaded as safetensors.** `laion/clap-htsat-fused` is fetched
+  at revision `365dea6ef167def6676140ed93bbc43f84dabb28` with `use_safetensors=True`: the model is
+  data, so a release cannot change under it, and nothing is unpickled.
+- **The manifest description names the download** — about 590 MB of weights from Hugging Face,
+  ~1 GB of RAM while loaded — because that description is what the Marketplace shows.
+- **A missing `torch`/`transformers` says so.** They are the server's own, not requirements of
+  this provider; a server that stops shipping them now logs which package is missing instead of
+  disabling speech detection with a generic error.
+
 ## 0.4.0 — 2026-11-30
 
 Recognition on a turntable now works, and Shazam is asked about a quarter as often. Every
