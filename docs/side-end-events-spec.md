@@ -141,4 +141,4 @@ minutes have different `side_id`s and do not trigger it.
 
 ## Release
 
-Part of **0.5.0**, unreleased. No tag and no catalog release until the operator says so.
+Released as **v0.5.0** on 2026-12-03.
