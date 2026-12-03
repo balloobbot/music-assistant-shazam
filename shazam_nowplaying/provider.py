@@ -17,7 +17,9 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from music_assistant_models.config_entries import ConfigEntry, ConfigValueOption
 from music_assistant_models.enums import ConfigEntryType, MediaType, PlayerType
@@ -28,12 +30,19 @@ from music_assistant.helpers.plugin_engines import create_tts_engine_config_entr
 from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
 
 from .constants import (
+    ANNOUNCE_EVENT_TYPE,
     ANNOUNCE_MODE_CHIME,
     ANNOUNCE_MODE_CHIME_TEXT,
+    ANNOUNCE_MODE_OFF,
     ANNOUNCE_MODE_TEXT,
+    ANNOUNCE_REASON_FALLBACK,
+    ANNOUNCE_REASON_GAP,
+    ANNOUNCE_REASON_GAP_LONG,
+    ANNOUNCE_REASON_REPEAT,
     CONF_ANNOUNCE,
     CONF_ANNOUNCE_AFTER,
     CONF_ANNOUNCE_CHIME_URL,
+    CONF_ANNOUNCE_EVENT,
     CONF_ANNOUNCE_MODE,
     CONF_ANNOUNCE_REPEAT,
     CONF_ANNOUNCE_REPEAT_INTERVAL,
@@ -69,6 +78,7 @@ from .constants import (
     DEFAULT_ANNOUNCE,
     DEFAULT_ANNOUNCE_AFTER,
     DEFAULT_ANNOUNCE_CHIME_URL,
+    DEFAULT_ANNOUNCE_EVENT,
     DEFAULT_ANNOUNCE_MODE,
     DEFAULT_ANNOUNCE_REPEAT,
     DEFAULT_ANNOUNCE_REPEAT_INTERVAL,
@@ -244,6 +254,17 @@ class _SessionState:
     wake: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+@dataclass(slots=True)
+class _SideEpisode:
+    """One side-end episode, shared by its first event and every repeat."""
+
+    side_id: str
+    label: str
+    repeat_index: int = 0
+    last_event_at: float = 0.0
+    player_id: str | None = None
+
+
 class ShazamNowPlayingProvider(AudioAnalysisProvider):
     """Recognise the audio of a live source with Shazam and report it as now-playing."""
 
@@ -269,7 +290,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         self._announce_tasks: dict[str, asyncio.Task[None]] = {}
         self._repeat_tasks: dict[str, asyncio.Task[None]] = {}
         self._music_at: dict[str, float] = {}
-        self._announced_at: dict[str, float] = {}
+        self._episodes: dict[str, _SideEpisode] = {}
 
     async def handle_async_init(self) -> None:
         """Create the Shazam client once for every session to share."""
@@ -291,6 +312,14 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         )
         for entry in tts_entries:
             entry.category_label = "Announcements"
+        hass_prov = self.mass.get_provider("hass")
+        hass_client = getattr(hass_prov, "hass", None)
+        hass_ready = bool(
+            hass_prov
+            and getattr(hass_prov, "available", False)
+            and hass_client
+            and getattr(hass_client, "connected", False)
+        )
         # Normal: what changes the behaviour a listener notices.
         # Advanced: numbers that only need touching when a source misbehaves.
         return (
@@ -305,6 +334,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                     ConfigValueOption("radio_casts", title="Radio and casts"),
                     ConfigValueOption(SPEECH_ALL, title="Every live input"),
                 ],
+                required=False,
+            ),
+            ConfigEntry(
+                key="speech_resource_warning",
+                category="general",
+                category_label="General",
+                type=ConfigEntryType.ALERT,
                 required=False,
             ),
             ConfigEntry(
@@ -502,6 +538,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 type=ConfigEntryType.STRING,
                 default_value=DEFAULT_ANNOUNCE_MODE,
                 options=[
+                    ConfigValueOption(ANNOUNCE_MODE_OFF, title="Off (events only)"),
                     ConfigValueOption(ANNOUNCE_MODE_CHIME, title="Chime only"),
                     ConfigValueOption(ANNOUNCE_MODE_CHIME_TEXT, title="Chime and announcement"),
                     ConfigValueOption(ANNOUNCE_MODE_TEXT, title="Announcement only"),
@@ -537,6 +574,25 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 default_value=DEFAULT_ANNOUNCE_CHIME_URL,
                 required=False,
                 depends_on=CONF_ANNOUNCE,
+            ),
+            ConfigEntry(
+                key=CONF_ANNOUNCE_EVENT,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_ANNOUNCE_EVENT,
+                required=False,
+                depends_on=CONF_ANNOUNCE,
+                read_only=not hass_ready,
+            ),
+            ConfigEntry(
+                key="announce_ha_event_unavailable",
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.ALERT,
+                required=False,
+                depends_on=CONF_ANNOUNCE,
+                hidden=hass_ready,
             ),
             ConfigEntry(
                 key=CONF_ANNOUNCE_REPEAT,
@@ -671,7 +727,10 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 await self.cancel(session_id)
                 continue
             await self._apply_config(state)
-        if not bool(self.get_config_value(CONF_ANNOUNCE, DEFAULT_ANNOUNCE)):
+        if (
+            not bool(self.get_config_value(CONF_ANNOUNCE, DEFAULT_ANNOUNCE))
+            or not self._has_output()
+        ):
             for uri in list(self._announce_tasks):
                 self._cancel_pending_announcement(uri)
             for uri in list(self._repeat_tasks):
@@ -896,6 +955,10 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         """
         if not self.get_config_value(CONF_SOURCE_LABEL, DEFAULT_SOURCE_LABEL):
             return None
+        return await self._source_name(streamdetails)
+
+    async def _source_name(self, streamdetails: StreamDetails) -> str | None:
+        """Return the name of the source or station, regardless of the card setting."""
         try:
             if streamdetails.media_type == MediaType.RADIO:
                 item = await self.mass.music.get_library_item_by_prov_id(
@@ -957,7 +1020,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         if event.kind is SegmentEventKind.GAP_LONG:
             # The track is over even if the stylus never comes back down.
             self._fall_back_to_source(session_id, state, f"the gap lasted {event.duration:.1f}s")
-            self._announce_now(state, f"the gap lasted {event.duration:.1f}s")
+            self._announce_now(state, ANNOUNCE_REASON_GAP_LONG)
             return
         self._mark_music(state.streamdetails.uri)
         state.gap_at = event.at
@@ -986,19 +1049,57 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     # --- side-end announcements -------------------------------------------
 
-    def _announcement_enabled(self, state: _SessionState) -> bool:
-        """Return whether this session may announce the end of a side."""
+    def _side_end_enabled(self, state: _SessionState) -> bool:
+        """Return whether this session may detect the end of a side."""
         return not state.radio and bool(self.get_config_value(CONF_ANNOUNCE, DEFAULT_ANNOUNCE))
 
-    def _announcement_mode(self) -> str:
-        """Return the configured announcement mode."""
+    def _audio_mode(self) -> str:
+        """Return the configured audio mode."""
         mode = str(
             self.get_config_value(CONF_ANNOUNCE_MODE, DEFAULT_ANNOUNCE_MODE)
             or DEFAULT_ANNOUNCE_MODE
         )
-        if mode not in (ANNOUNCE_MODE_CHIME, ANNOUNCE_MODE_CHIME_TEXT, ANNOUNCE_MODE_TEXT):
+        if mode not in (
+            ANNOUNCE_MODE_OFF,
+            ANNOUNCE_MODE_CHIME,
+            ANNOUNCE_MODE_CHIME_TEXT,
+            ANNOUNCE_MODE_TEXT,
+        ):
             return DEFAULT_ANNOUNCE_MODE
         return mode
+
+    def _audio_enabled(self) -> bool:
+        """Return whether a side end may play audio."""
+        return bool(self.get_config_value(CONF_ANNOUNCE, DEFAULT_ANNOUNCE)) and (
+            self._audio_mode() != ANNOUNCE_MODE_OFF
+        )
+
+    def _hass_provider(self) -> Any | None:
+        """Return the Home Assistant plugin, if it is loaded."""
+        return self.mass.get_provider("hass")
+
+    def _hass_ready(self) -> bool:
+        """Return whether the Home Assistant plugin is available and connected."""
+        hass = self._hass_provider()
+        client = getattr(hass, "hass", None)
+        return bool(
+            hass
+            and getattr(hass, "available", False)
+            and client
+            and getattr(client, "connected", False)
+        )
+
+    def _event_enabled(self) -> bool:
+        """Return whether a side end may fire a Home Assistant event."""
+        return bool(self.get_config_value(CONF_ANNOUNCE_EVENT, DEFAULT_ANNOUNCE_EVENT)) and (
+            self._hass_ready()
+        )
+
+    def _has_output(self) -> bool:
+        """Return whether a side end has anything to do at all."""
+        return self._audio_mode() != ANNOUNCE_MODE_OFF or bool(
+            self.get_config_value(CONF_ANNOUNCE_EVENT, DEFAULT_ANNOUNCE_EVENT)
+        )
 
     def _announcement_text(self) -> str:
         """Return the text to speak, falling back to the default when empty."""
@@ -1046,8 +1147,8 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         )
 
     def _schedule_announcement(self, session_id: str, state: _SessionState) -> None:
-        """Wait out the gap, then announce if the input never came back."""
-        if not self._announcement_enabled(state):
+        """Wait out the gap, then signal the side end if the input never came back."""
+        if not self._side_end_enabled(state) or not self._has_output():
             return
         uri = state.streamdetails.uri
         if uri in self._announce_tasks:
@@ -1067,7 +1168,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         gap_start: float,
         started: float,
     ) -> None:
-        """Announce once a gap has stayed open for the configured time."""
+        """Signal the side end once a gap has stayed open for the configured time."""
         uri = state.streamdetails.uri
         delay = self._announcement_delay()
         try:
@@ -1079,19 +1180,144 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             if self._music_at.get(uri, 0.0) > started:
                 # music came back while the timer was running
                 return
-            self.mass.create_task(
-                self._announce_side_end(uri, f"the gap stayed open for {delay:.0f}s")
-            )
+            await self._handle_side_end(uri, state, ANNOUNCE_REASON_GAP)
         finally:
             self._announce_tasks.pop(uri, None)
 
     def _announce_now(self, state: _SessionState, reason: str) -> None:
-        """Announce immediately, without waiting out the gap timer."""
-        if not self._announcement_enabled(state):
+        """Signal the side end immediately, without waiting out the gap timer."""
+        if not self._side_end_enabled(state) or not self._has_output():
             return
         uri = state.streamdetails.uri
         self._cancel_pending_announcement(uri)
-        self.mass.create_task(self._announce_side_end(uri, reason))
+        self.mass.create_task(self._handle_side_end(uri, state, reason))
+
+    async def _handle_side_end(
+        self,
+        uri: str,
+        state: _SessionState | None,
+        reason: str,
+        *,
+        repeat: bool = False,
+    ) -> bool:
+        """Fire the event, play the audio and keep the episode state for this side end."""
+        if not self._has_output():
+            return False
+        if state is not None and not self._side_end_enabled(state):
+            return False
+        episode = self._episodes.get(uri)
+        music_at = self._music_at.get(uri, 0.0)
+        now = time.time()
+        if episode is None or music_at > episode.last_event_at:
+            label = None
+            if state is not None:
+                label = state.label or await self._source_name(state.streamdetails)
+            episode = _SideEpisode(
+                side_id=str(uuid4()),
+                label=label or uri,
+                last_event_at=now,
+            )
+            self._episodes[uri] = episode
+        elif repeat:
+            episode.repeat_index += 1
+        else:
+            # a second detector for the same side end; the first one already fired
+            return False
+        fired_event = False
+        played_audio = False
+        if self._event_enabled():
+            fired_event = await self._fire_ha_event(self._event_payload(uri, episode, reason))
+        if self._audio_enabled():
+            played_audio = await self._play_audio_announcement(uri, reason)
+        if not fired_event and not played_audio:
+            # nothing could be delivered: do not keep repeating a reminder that cannot play
+            self._episodes.pop(uri, None)
+            return False
+        episode.last_event_at = time.time()
+        if not repeat:
+            self._start_repeats(uri, episode.player_id)
+        return True
+
+    async def _announce_side_end(
+        self,
+        uri: str,
+        reason: str,
+        *,
+        force: bool = False,
+        start_repeat: bool = True,
+    ) -> bool:
+        """Compatibility wrapper for the audio-only announcement path."""
+        return await self._handle_side_end(uri, None, reason, repeat=not start_repeat)
+
+    def _event_payload(
+        self,
+        uri: str,
+        episode: _SideEpisode,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Return the Home Assistant event data for one side end."""
+        triggered_at = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        return {
+            "source_uri": uri,
+            "label": episode.label,
+            "triggered_at": triggered_at,
+            "repeat_index": episode.repeat_index,
+            "side_id": episode.side_id,
+            "reason": reason,
+        }
+
+    async def _fire_ha_event(self, payload: dict[str, Any]) -> bool:
+        """Fire the side-end event on the Home Assistant event bus."""
+        hass = self._hass_provider()
+        client = getattr(hass, "hass", None)
+        if (
+            hass is None
+            or not getattr(hass, "available", False)
+            or client is None
+            or not getattr(client, "connected", False)
+        ):
+            self.logger.warning(
+                "Not firing %s: the Home Assistant plugin is unavailable or not connected",
+                ANNOUNCE_EVENT_TYPE,
+            )
+            return False
+        try:
+            await client.send_command(
+                "fire_event",
+                event_type=ANNOUNCE_EVENT_TYPE,
+                event_data=payload,
+            )
+        except Exception as err:  # noqa: BLE001 - an event must never kill recognition
+            self.logger.warning("Could not fire %s on Home Assistant: %s", ANNOUNCE_EVENT_TYPE, err)
+            return False
+        self.logger.info(
+            "Fired %s for %s (repeat %d, %s)",
+            ANNOUNCE_EVENT_TYPE,
+            payload["source_uri"],
+            payload["repeat_index"],
+            payload["reason"],
+        )
+        return True
+
+    async def _play_audio_announcement(self, uri: str, reason: str) -> bool:
+        """Play the side-end audio reminder on the player using this input."""
+        if not self._audio_enabled():
+            return False
+        player = self._announcement_player(uri)
+        if player is None:
+            self.logger.debug("Not announcing %s: no player is using this input", uri)
+            return False
+        args = self._announcement_args()
+        if args is None:
+            return False
+        self.logger.info("Announcing the end of the side on %s (%s)", player.name, reason)
+        try:
+            await self.mass.players.play_announcement(player.player_id, **args)
+        except Exception as err:  # noqa: BLE001 - a reminder must never kill recognition
+            self.logger.warning("Could not announce on %s: %s", player.name, err)
+            return False
+        await self._restore_source(player.player_id, uri)
+        return True
 
     def _cancel_pending_announcement(self, uri: str) -> None:
         """Drop the timer that is waiting for a gap to become a side end."""
@@ -1101,12 +1327,13 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     def _cancel_repeats(self, uri: str) -> None:
         """Stop repeating the reminder for a source."""
+        self._episodes.pop(uri, None)
         task = self._repeat_tasks.pop(uri, None)
         if task is not None and not task.done():
             task.cancel()
 
     def _mark_music(self, uri: str) -> None:
-        """Record that music is playing again, cancelling any reminder."""
+        """Record that music is playing again, closing any side-end episode."""
         self._music_at[uri] = time.time()
         self._cancel_pending_announcement(uri)
         self._cancel_repeats(uri)
@@ -1127,7 +1354,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     def _announcement_args(self) -> dict[str, Any] | None:
         """Return the arguments for Music Assistant's announcement command."""
-        mode = self._announcement_mode()
+        mode = self._audio_mode()
+        if mode == ANNOUNCE_MODE_OFF:
+            return None
         chime = self._announcement_chime_url()
         if mode == ANNOUNCE_MODE_CHIME:
             if not chime:
@@ -1149,39 +1378,6 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             args["tts_engine"] = engine
         return args
 
-    async def _announce_side_end(
-        self,
-        uri: str,
-        reason: str,
-        *,
-        force: bool = False,
-        start_repeat: bool = True,
-    ) -> bool:
-        """Play the side-end reminder on the player using this input."""
-        if not bool(self.get_config_value(CONF_ANNOUNCE, DEFAULT_ANNOUNCE)):
-            return False
-        if not force and self._announced_at.get(uri, 0.0) > self._music_at.get(uri, 0.0):
-            # this quiet stretch already had its reminder
-            return False
-        player = self._announcement_player(uri)
-        if player is None:
-            self.logger.debug("Not announcing %s: no player is using this input", uri)
-            return False
-        args = self._announcement_args()
-        if args is None:
-            return False
-        self.logger.info("Announcing the end of the side on %s (%s)", player.name, reason)
-        try:
-            await self.mass.players.play_announcement(player.player_id, **args)
-        except Exception as err:  # noqa: BLE001 - a reminder must never kill recognition
-            self.logger.warning("Could not announce on %s: %s", player.name, err)
-            return False
-        self._announced_at[uri] = time.time()
-        await self._restore_source(player.player_id, uri)
-        if start_repeat:
-            self._start_repeats(uri, player.player_id)
-        return True
-
     async def _restore_source(self, player_id: str, uri: str) -> None:
         """Keep the input selected after the clip, so the next side still plays."""
         player = self.mass.players.get_player(player_id)
@@ -1196,50 +1392,63 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         except Exception as err:  # noqa: BLE001 - the reminder is best effort
             self.logger.warning("Could not re-select %s on %s: %s", uri, player.name, err)
 
-    def _start_repeats(self, uri: str, player_id: str) -> None:
+    def _start_repeats(self, uri: str, player_id: str | None) -> None:
         """Repeat the reminder while the input stays quiet and selected."""
-        if not self._announcement_repeat():
+        if not self._announcement_repeat() or not self._has_output():
             return
         if uri in self._repeat_tasks:
             return
         self._repeat_tasks[uri] = self.mass.create_task(self._repeat_loop(uri, player_id))
 
-    async def _repeat_loop(self, uri: str, player_id: str) -> None:  # noqa: PLR0911
-        """Play the reminder again until music returns or the input is left."""
+    async def _repeat_loop(self, uri: str, player_id: str | None) -> None:  # noqa: C901, PLR0912
+        """Repeat the reminder until music returns or the input is left."""
         interval = self._announcement_repeat_interval()
         maximum = self._announcement_repeat_max()
-        count = 0
         try:
             while True:
                 await asyncio.sleep(interval)
-                if maximum and count >= maximum:
-                    self.logger.debug("Stopped repeating the reminder for %s after %d", uri, count)
+                episode = self._episodes.get(uri)
+                if episode is None:
                     return
-                if self._music_at.get(uri, 0.0) > self._announced_at.get(uri, 0.0):
+                if self._music_at.get(uri, 0.0) > episode.last_event_at:
+                    self._episodes.pop(uri, None)
                     return
-                if self._announcement_player(uri) is None:
-                    # The input was stopped (MA's 60 s silence hold) or moved. Re-select
-                    # it on the player that had it; if that player chose another
-                    # source, the input is no longer connected and the repeat ends.
-                    fallback = self.mass.players.get_player(player_id)
-                    if fallback is None:
-                        return
-                    if fallback.active_source not in (None, player_id):
+                if maximum and episode.repeat_index >= maximum:
+                    self.logger.debug(
+                        "Stopped repeating the reminder for %s after %d", uri, maximum
+                    )
+                    return
+                if not self._has_output():
+                    return
+                if self._audio_enabled():
+                    player = self._announcement_player(uri)
+                    if player is None:
+                        fallback = self.mass.players.get_player(player_id) if player_id else None
+                        if fallback is None:
+                            # no player to speak on; the event can still fire
+                            pass
+                        elif fallback.active_source not in (None, fallback.player_id):
+                            self.logger.debug("The player left %s; stopping the reminder", uri)
+                            return
+                        else:
+                            try:
+                                await self.mass.players.select_source(fallback.player_id, uri)
+                            except Exception as err:  # noqa: BLE001 - best effort
+                                self.logger.warning(
+                                    "Could not re-select %s for the reminder: %s", uri, err
+                                )
+                            await asyncio.sleep(1)
+                            player = self._announcement_player(uri)
+                    if player is not None:
+                        episode.player_id = player.player_id
+                        player_id = player.player_id
+                elif player_id is not None:
+                    # event-only: a player that chose another source means the user left
+                    player = self.mass.players.get_player(player_id)
+                    if player is not None and player.active_source not in (None, player_id):
                         self.logger.debug("The player left %s; stopping the reminder", uri)
                         return
-                    try:
-                        await self.mass.players.select_source(player_id, uri)
-                    except Exception as err:  # noqa: BLE001 - the loop is best effort
-                        self.logger.warning("Could not re-select %s for the reminder: %s", uri, err)
-                        return
-                    await asyncio.sleep(1)
-                    if self._announcement_player(uri) is None:
-                        return
-                if not await self._announce_side_end(
-                    uri, "the input is still quiet", force=True, start_repeat=False
-                ):
-                    return
-                count += 1
+                await self._handle_side_end(uri, None, ANNOUNCE_REASON_REPEAT, repeat=True)
         finally:
             self._repeat_tasks.pop(uri, None)
 
@@ -1276,7 +1485,6 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         for uri in list(self._repeat_tasks):
             self._cancel_repeats(uri)
         self._music_at.clear()
-        self._announced_at.clear()
         for session_id in list(self._state):
             await self.cancel(session_id)
         if self._shazam is not None:
@@ -1852,7 +2060,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         )
         if not state.radio and state.streamdetails.uri not in self._announce_tasks:
             # no gap timer was running, so this fallback is the only side-end signal
-            self._announce_now(state, f"nothing matched in {state.misses} attempts in a row")
+            self._announce_now(state, ANNOUNCE_REASON_FALLBACK)
         state.relock_single = True
         if not state.radio:
             # A record that has ended leaves nothing to recognise: stop asking

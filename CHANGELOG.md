@@ -17,6 +17,16 @@ A record side can now announce that it has ended.
   Assistant leaves it unselected, the provider puts it back so the next side still plays.
 - **An optional repeat** keeps reminding while the input stays selected and nothing is recognised,
   every 60 seconds by default, with a cap and a stop on new music or a source switch.
+- **A Home Assistant event carries the same fact** for automations: `shazam_nowplaying_side_end`
+  with `source_uri`, `label`, `triggered_at`, `repeat_index`, `side_id` and `reason`, fired
+  **before** the audio clip and independently of it. With audio **Off** the event is the whole
+  feature: no chime, no speech and no source interruption. Event-only repeats never touch the
+  source. The `hass` plugin must be connected and its token must be an admin token; the switch is
+  shown disabled with an alert when it is not, and an event that cannot fire is logged with no
+  implicit audio fallback. Full contract and the silent-intro limit in
+  [docs/side-end-events-spec.md](docs/side-end-events-spec.md).
+- **The CLAP section carries a resource note** in the settings: about 590 MB of weights and
+  ~1 GB of RAM, off for turntables by default and auto-disabled below 1200 MB.
 - **A public-domain chime** ships with the provider (`shazam_nowplaying/chime.mp3`, CC0-1.0). The
   chime is an HTTP URL because Music Assistant's built-in chime is a local file; the docs show how
   to host one on Home Assistant instead.

@@ -163,6 +163,11 @@ immediately instead of waiting out its interval.
 | `GAP_END` | makes the loop wait until a full window of post-gap audio exists, then ask once |
 | `LEVEL_RISE` | clears the idle flag and wakes the loop |
 
+**CLAP is powerful but resource-intensive**: it downloads `laion/clap-htsat-fused`
+(about 590 MB of weights) from Hugging Face and holds about 1 GB of RAM while loaded. It is
+off for turntables by default, disabled automatically below 1200 MB of available memory, and
+can be turned off on a small host. Recognition itself costs no model download.
+
 ---
 
 ## 5. Stage 4 — the request itself
@@ -311,6 +316,7 @@ stripped, so that alternation neither restarts the position nor re-reports the c
 | `announce_tts_engine` | server default | which voice speaks the text | `announce_text` |
 | `announce_after_seconds` | 30 s | how long a gap must stay open | `GAP_START`, not `deep_gap_db` |
 | `announce_chime_url` | public CC0 chime | the HTTP clip for chime-only and the pre-chime | `announce_mode` |
+| `announce_ha_event` | off | fire `shazam_nowplaying_side_end` on the HA event bus | `hass` plugin, admin token |
 | `announce_repeat` | off | repeat while the input stays quiet | `announce_repeat_seconds` |
 | `announce_repeat_seconds` | 60 s | seconds between reminders | `announce_repeat` |
 | `announce_repeat_max` | 10 | how many repeats, 0 = until music | `announce_repeat` |
@@ -352,6 +358,54 @@ chime and then the spoken text. `text` speaks without a chime. Music Assistant's
 is a local file and the announcement API only accepts HTTP for the clip, so chime-only needs a
 URL. The provider publishes a CC0 two-tone chime for the default; a Home Assistant file under
 `/config/www/` served at `http://<ha>:8123/local/…` works too.
+
+**Home Assistant event.** The provider can emit the side-end fact itself, independent of
+the audio mode. The event type is fixed at `shazam_nowplaying_side_end`; the data is:
+
+```json
+{
+  "source_uri": "sendspin://audio_source/U1tqdV9xgRmCY5Spgyzek1ZkjKlwA9pF-uOOHuZZBkQ",
+  "label": "Line-in (Turntable Pi)",
+  "triggered_at": "2026-12-03T09:31:23.860Z",
+  "repeat_index": 0,
+  "side_id": "b0f5e2a1-7c4d-4a8e-9f13-2a6d8c1e5b70",
+  "reason": "gap"
+}
+```
+
+- `source_uri` is the input identity. `label` is display text and is still filled when *Show
+  the source name* is off. No `player_id` is sent: the player is the room, not the record player.
+- `side_id` is a UUID4 per episode; `repeat_index` is 0-based and resets only with a new
+  `side_id`; `reason` is `gap`, `gap_long`, `fallback` or `repeat`.
+- The event fires **before** the audio clip. Event-only (audio **Off**) never stops or
+  re-selects the source.
+- `fire_event` requires an **admin** token for the MA integration. The switch is shown
+  `read_only` with an alert when the `hass` plugin is unavailable or not connected; an event that
+  cannot fire is logged, with no implicit audio fallback.
+
+The episode closes on `GAP_END`, `LEVEL_RISE` or an accepted `_report`; the next side end starts
+a new `side_id` at index 0. A missed HA event still increments the provider's index, so HA must
+use `>=`, never `==`. The full contract and the silent-intro limit are in
+[docs/side-end-events-spec.md](side-end-events-spec.md).
+
+```yaml
+alias: Power off the record player after the run-out repeats
+trigger:
+  - platform: event
+    event_type: shazam_nowplaying_side_end
+condition:
+  - condition: template
+    value_template: >
+      {{ trigger.event.data.source_uri ==
+         'sendspin://audio_source/U1tqdV9xgRmCY5Spgyzek1ZkjKlwA9pF-uOOHuZZBkQ' }}
+  - condition: template
+    value_template: "{{ trigger.event.data.repeat_index >= 3 }}"
+action:
+  - service: switch.turn_off
+    target:
+      entity_id: switch.record_player_plug
+mode: single
+```
 
 **Repeat.** When enabled, a provider-level loop repeats the reminder every
 `announce_repeat_seconds` while the player still has the input selected and no track has been
@@ -427,6 +481,10 @@ cleared.
 
 - **A track not in the library** gets no length, so only `arm_offset_seconds` applies and the
   quiet phase is guesswork.
+- **Side-end events cannot see a physical side change.** A run-out and a silent intro of a
+  just-flipped side look identical; the episode continues until music, a source switch or the
+  repeat cap. An MA/provider restart loses the current `side_id` and index; HA can fall back to
+  a time window over `triggered_at`.
 - **Catalogue lengths can be shorter than the vinyl track**, which makes `arm_percent` fire early
   and leaves the provider polling quickly for most of a long album side.
 - **A recognition that never happens** (an unknown record) cannot arm anything: rules 6 and 7

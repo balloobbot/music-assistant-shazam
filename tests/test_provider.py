@@ -40,12 +40,17 @@ from music_assistant_models.provider import ProviderManifest
 from music_assistant_models.streamdetails import StreamDetails, StreamMetadata
 
 from shazam_nowplaying.constants import (
+    ANNOUNCE_EVENT_TYPE,
     ANNOUNCE_MODE_CHIME,
     ANNOUNCE_MODE_CHIME_TEXT,
+    ANNOUNCE_MODE_OFF,
     ANNOUNCE_MODE_TEXT,
+    ANNOUNCE_REASON_GAP,
+    ANNOUNCE_REASON_REPEAT,
     CONF_ANNOUNCE,
     CONF_ANNOUNCE_AFTER,
     CONF_ANNOUNCE_CHIME_URL,
+    CONF_ANNOUNCE_EVENT,
     CONF_ANNOUNCE_MODE,
     CONF_ANNOUNCE_REPEAT,
     CONF_ANNOUNCE_REPEAT_INTERVAL,
@@ -1031,6 +1036,23 @@ async def test_the_diagnostic_window_lands_under_the_storage_path(tmp_path: Any)
 # --- side-end announcements ------------------------------------------------
 
 
+class FakeHass:
+    """A Home Assistant plugin good enough for the event contract."""
+
+    def __init__(self) -> None:
+        """Build a connected client with a recording command sender."""
+        self.available = True
+        self.hass = SimpleNamespace(connected=True, send_command=AsyncMock())
+
+
+def _event_mass(uri: str) -> tuple[FakeMass, Any, FakeHass]:
+    """Build a fake server whose Home Assistant plugin can fire events."""
+    mass, player = _announcement_mass(uri)
+    hass = FakeHass()
+    mass.get_provider = MagicMock(side_effect=lambda domain: hass if domain == "hass" else None)
+    return mass, player, hass
+
+
 def _announcement_mass(uri: str) -> tuple[FakeMass, Any]:
     """Build a fake server with one Office player using the line-in."""
     mass = FakeMass()
@@ -1363,3 +1385,189 @@ async def test_repeat_follows_the_input_to_another_player() -> None:
 
     assert mass.players.play_announcement.await_count == 2
     assert mass.players.play_announcement.await_args_list[1].args[0] == "office2"
+
+
+async def test_side_end_event_payload() -> None:
+    """The event carries the agreed contract, without the player."""
+    details = _streamdetails()
+    mass, _player, hass = _event_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_OFF,
+            CONF_ANNOUNCE_EVENT: True,
+        },
+    )
+    state = SimpleNamespace(
+        radio=False,
+        label="Line-in (Turntable Pi)",
+        streamdetails=details,
+    )
+
+    assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
+
+    hass.hass.send_command.assert_awaited_once()
+    _call_args, call_kwargs = hass.hass.send_command.await_args
+    assert call_kwargs["event_type"] == ANNOUNCE_EVENT_TYPE
+    payload = call_kwargs["event_data"]
+    assert payload["source_uri"] == details.uri
+    assert payload["label"] == "Line-in (Turntable Pi)"
+    assert payload["repeat_index"] == 0
+    assert payload["reason"] == ANNOUNCE_REASON_GAP
+    assert payload["triggered_at"].endswith("Z")
+    assert isinstance(payload["side_id"], str)
+    assert payload["side_id"]
+    assert "player_id" not in payload
+    assert not mass.players.play_announcement.called
+    assert not mass.players.select_source.called
+
+
+async def test_side_end_event_fires_before_the_audio_clip() -> None:
+    """The event reaches HA even when the announcement itself is slow or fails."""
+    details = _streamdetails()
+    mass, _player, hass = _event_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_EVENT: True,
+        },
+    )
+    state = SimpleNamespace(radio=False, label="Office", streamdetails=details)
+    order: list[str] = []
+    hass.hass.send_command = AsyncMock(side_effect=lambda *_a, **_k: order.append("event"))
+    mass.players.play_announcement = AsyncMock(side_effect=lambda *_a, **_k: order.append("audio"))
+
+    assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
+    assert order == ["event", "audio"]
+
+
+async def test_side_end_event_repeats_share_the_side_id_and_increment_the_index() -> None:
+    """The first event is 0; every repeat adds one and keeps the same side."""
+    details = _streamdetails()
+    mass, _player, hass = _event_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_OFF,
+            CONF_ANNOUNCE_EVENT: True,
+            CONF_ANNOUNCE_REPEAT: True,
+            CONF_ANNOUNCE_REPEAT_INTERVAL: 0.01,
+            CONF_ANNOUNCE_REPEAT_MAX: 2,
+        },
+    )
+    state = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
+
+    assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
+    await asyncio.sleep(0.1)
+
+    payloads = [call.kwargs["event_data"] for call in hass.hass.send_command.await_args_list]
+    assert [payload["repeat_index"] for payload in payloads] == [0, 1, 2]
+    assert len({payload["side_id"] for payload in payloads}) == 1
+    assert [payload["reason"] for payload in payloads] == [
+        ANNOUNCE_REASON_GAP,
+        ANNOUNCE_REASON_REPEAT,
+        ANNOUNCE_REASON_REPEAT,
+    ]
+    assert not mass.players.play_announcement.called
+    assert not mass.players.select_source.called
+    prov._cancel_repeats(details.uri)
+
+
+async def test_side_end_event_starts_a_new_side_after_music() -> None:
+    """Music between events closes the episode, so the next event has a new side id."""
+    details = _streamdetails()
+    mass, _player, hass = _event_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_OFF,
+            CONF_ANNOUNCE_EVENT: True,
+        },
+    )
+    state = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
+
+    assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
+    first = hass.hass.send_command.await_args.kwargs["event_data"]
+    prov._mark_music(details.uri)
+    assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
+    second = hass.hass.send_command.await_args.kwargs["event_data"]
+
+    assert first["side_id"] != second["side_id"]
+    assert second["repeat_index"] == 0
+
+
+async def test_side_end_event_logs_and_stops_when_hass_is_unavailable() -> None:
+    """An event that cannot fire is logged, with no implicit audio fallback."""
+    details = _streamdetails()
+    mass, _player, hass = _event_mass(details.uri)
+    hass.available = False
+    hass.hass.connected = False
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_OFF,
+            CONF_ANNOUNCE_EVENT: True,
+        },
+    )
+    state = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
+
+    assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is False
+    assert not hass.hass.send_command.called
+    assert not mass.players.play_announcement.called
+    assert details.uri not in prov._episodes
+
+
+async def test_side_end_event_label_is_independent_of_the_card_setting() -> None:
+    """The event still names the input when Show the source name is off."""
+    details = _streamdetails()
+    mass, _player, hass = _event_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_OFF,
+            CONF_ANNOUNCE_EVENT: True,
+        },
+    )
+    state = SimpleNamespace(radio=False, label=None, streamdetails=details)
+    cast("Any", prov)._source_name = AsyncMock(return_value="Line-in (Turntable Pi)")
+
+    assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
+    payload = hass.hass.send_command.await_args.kwargs["event_data"]
+
+    assert payload["label"] == "Line-in (Turntable Pi)"
+
+
+def test_event_switch_is_read_only_without_hass_and_the_alert_explains_it() -> None:
+    """The option is always shown; without HA it is disabled and alerted."""
+    prov = _provider(FakeMass())
+    entries = asyncio.run(prov.get_config_entries())
+    by_key = {entry.key: entry for entry in entries}
+
+    assert by_key[CONF_ANNOUNCE_EVENT].read_only is True
+    assert by_key["announce_ha_event_unavailable"].hidden is False
+    assert "speech_resource_warning" in by_key
+    assert by_key["speech_resource_warning"].hidden is False
+
+
+async def test_event_switch_is_enabled_when_hass_is_ready() -> None:
+    """A connected HA plugin makes the event switch editable and hides the alert."""
+    mass, _player, _hass = _event_mass(_streamdetails().uri)
+    prov = _provider(mass)
+    entries = await prov.get_config_entries()
+    by_key = {entry.key: entry for entry in entries}
+
+    assert by_key[CONF_ANNOUNCE_EVENT].read_only is False
+    assert by_key["announce_ha_event_unavailable"].hidden is True

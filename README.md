@@ -64,6 +64,11 @@ needs touching when a source misbehaves; the reasoning behind each number is in
 | Silence gate | −45 dBFS | quieter windows are not sent at all |
 | Position after which checks slow down *(advanced)* | 45 s | a confirmed track past this offset may use the quiet interval |
 
+**CLAP is powerful but resource-intensive**: it downloads `laion/clap-htsat-fused`
+(about 590 MB of weights) from Hugging Face and holds about 1 GB of RAM while loaded. It is
+off for turntables by default, disabled automatically below 1200 MB of available memory, and
+can be turned off on a small host. Recognition itself costs no model download.
+
 ### Turntable and live inputs
 
 | Option | Default | Meaning |
@@ -84,12 +89,13 @@ needs touching when a source misbehaves; the reasoning behind each number is in
 
 | Option | Default | Meaning |
 | :-- | :-- | :-- |
-| Announce the end of a side | off | speak or chime a reminder on the player using the input |
-| What to play | Chime and announcement | `Chime only`, `Chime and announcement`, or `Announcement only` |
+| Detect the end of a side | off | trigger the reminder and/or the HA event when a live side ends |
+| What to play | Chime and announcement | `Off (events only)`, `Chime only`, `Chime and announcement`, or `Announcement only` |
 | Announcement text | `End of side` | words spoken by the TTS engine; use the language of the chosen voice |
 | Announcement voice | server default | any TTS engine Music Assistant knows |
 | Quiet before announcing | 30 s | timed from the gap start, not from the deep-gap threshold |
 | Chime URL | public CC0 chime | HTTP clip for `Chime only` and the pre-announce chime; see below |
+| Fire a Home Assistant event | off | emit `shazam_nowplaying_side_end` for an automation; independent of the audio mode |
 | Repeat while nothing is playing | off | keep reminding while the input is selected and quiet |
 | Repeat every | 60 s | seconds between reminders |
 | Maximum repeats *(advanced)* | 10 | 0 repeats until music returns or the input is switched away |
@@ -108,12 +114,65 @@ under CC0. To host your own on Home Assistant, put the file in `/config/www/` an
 by the player. Leave the field empty to use Music Assistant's own chime for
 `Chime and announcement`; `Chime only` then has nothing to play.
 
+**Fire a Home Assistant event** is independent of the audio mode. With audio **Off** it is
+the whole feature: no chime, no speech and no source interruption. The event type is fixed:
+
+```text
+shazam_nowplaying_side_end
+```
+
+and the data is:
+
+```json
+{
+  "source_uri": "sendspin://audio_source/U1tqdV9xgRmCY5Spgyzek1ZkjKlwA9pF-uOOHuZZBkQ",
+  "label": "Line-in (Turntable Pi)",
+  "triggered_at": "2026-12-03T09:31:23.860Z",
+  "repeat_index": 0,
+  "side_id": "b0f5e2a1-7c4d-4a8e-9f13-2a6d8c1e5b70",
+  "reason": "gap"
+}
+```
+
+`source_uri` is the input identity; `label` is display text and is still filled when
+*Show the source name* is off; `side_id` is a UUID4 per side-end episode; `repeat_index` is
+0-based and resets only with a new `side_id`; `reason` is `gap`, `gap_long`, `fallback` or
+`repeat`. The event fires **before** the audio clip. An HA automation can power off the
+record player after the run-out repeats:
+
+```yaml
+alias: Power off the record player after the run-out repeats
+trigger:
+  - platform: event
+    event_type: shazam_nowplaying_side_end
+condition:
+  - condition: template
+    value_template: >
+      {{ trigger.event.data.source_uri ==
+         'sendspin://audio_source/U1tqdV9xgRmCY5Spgyzek1ZkjKlwA9pF-uOOHuZZBkQ' }}
+  - condition: template
+    value_template: "{{ trigger.event.data.repeat_index >= 3 }}"
+action:
+  - service: switch.turn_off
+    target:
+      entity_id: switch.record_player_plug
+mode: single
+```
+
+`repeat_index >= 3` is the 4th event for the same `side_id`, about three minutes into a
+stuck run-out at the 60 s interval. The `hass` plugin must be enabled and connected and its
+token must be an **admin** token; the switch is shown disabled with an alert when it is not.
+An event that cannot fire is logged, with no implicit audio fallback. The full contract and
+the silent-intro limitation are in
+[docs/side-end-events-spec.md](docs/side-end-events-spec.md).
+
 **Repeating** is for a side that keeps spinning in the run-out. After the first reminder the
 provider repeats it while the player still has the input selected and nothing has been
 recognised; a new track or `Level rise` stops it, as does switching the player away. Music
-Assistant stops a silent Sendspin input after 60 seconds, so the provider re-selects the input
-after each clip; a 60 s repeat keeps it alive. A manual stop to idle is indistinguishable from
-that automatic stop, so the repeat re-selects in that case too.
+Assistant stops a silent Sendspin input after 60 seconds, so the audio path re-selects the
+input after each clip; a 60 s repeat keeps it alive. Event-only repeats never touch the
+source. A manual stop to idle is indistinguishable from that automatic stop, so the audio
+path re-selects in that case too.
 
 ### Radio
 
