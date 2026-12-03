@@ -166,7 +166,7 @@ DEFAULT_ANNOUNCE_TEXT: Final[str] = "End of side"
 # the URL immutable; users can replace it with a file on their own server.
 DEFAULT_ANNOUNCE_CHIME_URL: Final[str] = (
     "https://raw.githubusercontent.com/mikekacz/music-assistant-shazam/"
-    "v0.5.0/shazam_nowplaying/chime.mp3"
+    "main/shazam_nowplaying/chime.mp3"
 )
 # A side that ends with a shallow run-out never reaches the deep-gap test, so
 # the reminder is timed from the gap itself rather than from deep_gap_db.
