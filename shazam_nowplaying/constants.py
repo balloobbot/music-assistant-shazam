@@ -157,11 +157,19 @@ MAX_TALK_MISSES: Final[int] = 5
 # Announcements when a side ends. The reminder is played through Music
 # Assistant's own announcement system on the player that consumes the input.
 DEFAULT_ANNOUNCE: Final[bool] = False
+ANNOUNCE_MODE_OFF: Final[str] = "off"
 ANNOUNCE_MODE_CHIME: Final[str] = "chime"
 ANNOUNCE_MODE_CHIME_TEXT: Final[str] = "chime_text"
 ANNOUNCE_MODE_TEXT: Final[str] = "text"
 DEFAULT_ANNOUNCE_MODE: Final[str] = ANNOUNCE_MODE_CHIME_TEXT
 DEFAULT_ANNOUNCE_TEXT: Final[str] = "End of side"
+DEFAULT_ANNOUNCE_EVENT: Final[bool] = False
+CONF_ANNOUNCE_EVENT: Final[str] = "announce_ha_event"
+ANNOUNCE_EVENT_TYPE: Final[str] = "shazam_nowplaying_side_end"
+ANNOUNCE_REASON_GAP: Final[str] = "gap"
+ANNOUNCE_REASON_GAP_LONG: Final[str] = "gap_long"
+ANNOUNCE_REASON_FALLBACK: Final[str] = "fallback"
+ANNOUNCE_REASON_REPEAT: Final[str] = "repeat"
 # A public-domain two-tone chime published with this provider. The tag makes
 # the URL immutable; users can replace it with a file on their own server.
 DEFAULT_ANNOUNCE_CHIME_URL: Final[str] = (
