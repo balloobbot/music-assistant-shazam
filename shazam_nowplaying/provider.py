@@ -592,7 +592,6 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 type=ConfigEntryType.ALERT,
                 required=False,
                 depends_on=CONF_ANNOUNCE,
-                hidden=hass_ready,
             ),
             ConfigEntry(
                 key=CONF_ANNOUNCE_REPEAT,

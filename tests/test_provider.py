@@ -1570,4 +1570,4 @@ async def test_event_switch_is_enabled_when_hass_is_ready() -> None:
     by_key = {entry.key: entry for entry in entries}
 
     assert by_key[CONF_ANNOUNCE_EVENT].read_only is False
-    assert by_key["announce_ha_event_unavailable"].hidden is True
+    assert by_key["announce_ha_event_unavailable"].hidden is False

@@ -161,9 +161,9 @@ mode: single
 
 `repeat_index >= 3` is the 4th event for the same `side_id`, about three minutes into a
 stuck run-out at the 60 s interval. The `hass` plugin must be enabled and connected and its
-token must be an **admin** token; the switch is shown disabled with an alert when it is not.
-An event that cannot fire is logged, with no implicit audio fallback. The full contract and
-the silent-intro limitation are in
+token must be an **admin** token; the switch is shown disabled while HA is unavailable, and the
+token requirement is always visible in an alert under the switch. An event that cannot fire is
+logged, with no implicit audio fallback. The full contract and the silent-intro limitation are in
 [docs/side-end-events-spec.md](docs/side-end-events-spec.md).
 
 **Repeating** is for a side that keeps spinning in the run-out. After the first reminder the
