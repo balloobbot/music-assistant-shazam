@@ -305,6 +305,15 @@ stripped, so that alternation neither restarts the position nor re-reports the c
 | `speech_detection` | radio + casts | pauses requests during speech | host memory, `interval` |
 | `speech_enter_seconds` | 6 s | how long speech must hold to clear the card | `speech_detection` |
 | `radio_talk_after_misses` | 1 | misses before a station falls back | `live_no_match_fallback` |
+| `announce_side_end` | off | play a reminder when a live side ends | `announce_after_seconds` |
+| `announce_mode` | chime + announcement | what the reminder contains | `announce_text`, `announce_chime_url` |
+| `announce_text` | End of side | the words spoken by TTS | `announce_tts_engine` |
+| `announce_tts_engine` | server default | which voice speaks the text | `announce_text` |
+| `announce_after_seconds` | 30 s | how long a gap must stay open | `GAP_START`, not `deep_gap_db` |
+| `announce_chime_url` | public CC0 chime | the HTTP clip for chime-only and the pre-chime | `announce_mode` |
+| `announce_repeat` | off | repeat while the input stays quiet | `announce_repeat_seconds` |
+| `announce_repeat_seconds` | 60 s | seconds between reminders | `announce_repeat` |
+| `announce_repeat_max` | 10 | how many repeats, 0 = until music | `announce_repeat` |
 
 ### 8.1 Rules of thumb for the relationships
 
@@ -316,6 +325,41 @@ stripped, so that alternation neither restarts the position nor re-reports the c
 - **`quiet_interval` cannot exceed the remaining track time** — the clamp in §6 makes the
   setting a ceiling rather than a schedule.
 - **`idle_interval` only applies after a fallback.** It is not a general "poll slowly" knob.
+- **The reminder is timed from the gap, not from `deep_gap_db`.** A shallow run-out can be 11 dB
+  down and never satisfy the 15 dB deep-gap test; the side is still over. `announce_after_seconds`
+  is the maximum wait, and `GAP_LONG` or the three-miss fallback can fire it sooner.
+
+### 8.2 The side-end reminder
+
+A live input has a clear end: the music stops, the stylus sits in the run-out, and nothing
+matches. The reminder is an optional announcement played through Music Assistant's own
+announcement system on the player that is using the input.
+
+**Trigger.** `GAP_START` starts a timer of `announce_after_seconds` (30 s by default). If the
+gap is still open and no music was reported, the reminder plays. `GAP_LONG` (deep gap) and the
+three-miss fallback also trigger it, whichever comes first. `GAP_END`, `LEVEL_RISE` and any
+recognised track cancel a pending timer. This is deliberately independent of `deep_gap_db`: the
+Chef side measured on 2026-12-02 had a run-out only **11 dB** below the music, so `GAP_LONG`
+never fired and the card took 96 s to clear on misses. The timer would have reminded at 30 s.
+
+**Playback.** The clip is a Music Assistant announcement, so it briefly stops the input, plays,
+and then restores what was playing. In practice the restore can leave the input unselected when
+the card had already fallen back; the provider checks and re-selects it, because the next side
+would otherwise never reach the recogniser.
+
+**Modes.** `chime` plays an HTTP chime clip. `chime_text` plays that chime as the pre-announce
+chime and then the spoken text. `text` speaks without a chime. Music Assistant's built-in chime
+is a local file and the announcement API only accepts HTTP for the clip, so chime-only needs a
+URL. The provider publishes a CC0 two-tone chime for the default; a Home Assistant file under
+`/config/www/` served at `http://<ha>:8123/local/…` works too.
+
+**Repeat.** When enabled, a provider-level loop repeats the reminder every
+`announce_repeat_seconds` while the player still has the input selected and no track has been
+recognised. It is keyed by the source URI, not by the analysis session, because every
+announcement stops and recreates the session. A new recognition or `LEVEL_RISE` stops it, as
+does switching the player to another source. Music Assistant stops a silent Sendspin input after
+60 seconds, so the loop re-selects the input after each clip; a 60 s interval keeps it alive.
+A manual stop to idle looks the same as that automatic stop, so the loop re-selects then too.
 
 ---
 
@@ -395,6 +439,11 @@ cleared.
   detector — competes with the player and is not supported.
 - **Shazam is an unofficial API.** Throttling, blocks and breakage are expected risks, not
   exceptions.
+- **The reminder interrupts the input.** Music Assistant's announcement path stops the player
+  for the clip and hands it back afterwards; the provider re-selects the input when needed.
+  Every repeat does this again, so a one-minute repeat is deliberately intrusive.
+- **Chime-only needs an HTTP chime URL.** Music Assistant's built-in chime is a local file and
+  the announcement API does not accept it as the clip.
 
 ---
 
