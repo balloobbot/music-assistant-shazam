@@ -1400,7 +1400,7 @@ async def test_side_end_event_payload() -> None:
             CONF_ANNOUNCE_EVENT: True,
         },
     )
-    state = SimpleNamespace(
+    state: Any = SimpleNamespace(
         radio=False,
         label="Line-in (Turntable Pi)",
         streamdetails=details,
@@ -1437,7 +1437,7 @@ async def test_side_end_event_fires_before_the_audio_clip() -> None:
             CONF_ANNOUNCE_EVENT: True,
         },
     )
-    state = SimpleNamespace(radio=False, label="Office", streamdetails=details)
+    state: Any = SimpleNamespace(radio=False, label="Office", streamdetails=details)
     order: list[str] = []
     hass.hass.send_command = AsyncMock(side_effect=lambda *_a, **_k: order.append("event"))
     mass.players.play_announcement = AsyncMock(side_effect=lambda *_a, **_k: order.append("audio"))
@@ -1462,7 +1462,7 @@ async def test_side_end_event_repeats_share_the_side_id_and_increment_the_index(
             CONF_ANNOUNCE_REPEAT_MAX: 2,
         },
     )
-    state = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
+    state: Any = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
 
     assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
     await asyncio.sleep(0.1)
@@ -1493,7 +1493,7 @@ async def test_side_end_event_starts_a_new_side_after_music() -> None:
             CONF_ANNOUNCE_EVENT: True,
         },
     )
-    state = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
+    state: Any = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
 
     assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
     first = hass.hass.send_command.await_args.kwargs["event_data"]
@@ -1520,7 +1520,7 @@ async def test_side_end_event_logs_and_stops_when_hass_is_unavailable() -> None:
             CONF_ANNOUNCE_EVENT: True,
         },
     )
-    state = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
+    state: Any = SimpleNamespace(radio=False, label="Line-in (Turntable Pi)", streamdetails=details)
 
     assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is False
     assert not hass.hass.send_command.called
@@ -1541,7 +1541,7 @@ async def test_side_end_event_label_is_independent_of_the_card_setting() -> None
             CONF_ANNOUNCE_EVENT: True,
         },
     )
-    state = SimpleNamespace(radio=False, label=None, streamdetails=details)
+    state: Any = SimpleNamespace(radio=False, label=None, streamdetails=details)
     cast("Any", prov)._source_name = AsyncMock(return_value="Line-in (Turntable Pi)")
 
     assert await prov._handle_side_end(details.uri, state, ANNOUNCE_REASON_GAP) is True
