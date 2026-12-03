@@ -30,6 +30,7 @@ from music_assistant_models.config_entries import ProviderConfig
 from music_assistant_models.enums import (
     ContentType,
     MediaType,
+    PlayerType,
     ProviderStage,
     ProviderType,
     StreamType,
@@ -38,9 +39,25 @@ from music_assistant_models.media_items import AudioFormat
 from music_assistant_models.provider import ProviderManifest
 from music_assistant_models.streamdetails import StreamDetails, StreamMetadata
 
-from shazam_nowplaying.constants import CONF_GAP_DROP, CONF_RADIO_GAP_DROP, CONF_SPEECH
+from shazam_nowplaying.constants import (
+    ANNOUNCE_MODE_CHIME,
+    ANNOUNCE_MODE_CHIME_TEXT,
+    ANNOUNCE_MODE_TEXT,
+    CONF_ANNOUNCE,
+    CONF_ANNOUNCE_AFTER,
+    CONF_ANNOUNCE_CHIME_URL,
+    CONF_ANNOUNCE_MODE,
+    CONF_ANNOUNCE_REPEAT,
+    CONF_ANNOUNCE_REPEAT_INTERVAL,
+    CONF_ANNOUNCE_REPEAT_MAX,
+    CONF_ANNOUNCE_TTS,
+    CONF_GAP_DROP,
+    CONF_RADIO_GAP_DROP,
+    CONF_SPEECH,
+)
 from shazam_nowplaying.provider import ShazamNowPlayingProvider
 from shazam_nowplaying.recognizer import Recognition
+from shazam_nowplaying.segmenter import SegmentEvent, SegmentEventKind
 
 PCM = AudioFormat(content_type=ContentType.PCM_S16LE, sample_rate=8000, bit_depth=16, channels=2)
 SECOND = PCM.sample_rate * PCM.channels * 2
@@ -64,7 +81,10 @@ class FakeMass:
         self.cache = MagicMock()
         # the server's storage directory, which the diagnostic dump writes under
         self.storage_path = tempfile.gettempdir()
+        self.config = MagicMock()
+        self.config.get_raw_core_config_value = MagicMock(return_value=None)
         self.get_provider: Any = MagicMock(return_value=None)
+        self.get_providers_supporting_feature: Any = MagicMock(return_value=[])
         self.players: Any = MagicMock()
         self.streams = MagicMock()
         self.music = MagicMock()
@@ -955,12 +975,13 @@ async def test_settings_start_with_the_speech_switch_and_are_grouped() -> None:
         category = getattr(entry, "category", None) or "generic"
         if not seen or seen[-1] != category:
             seen.append(category)
-    assert seen == ["general", "live", "radio", "diagnostics"], seen
+    assert seen == ["general", "live", "announcements", "radio", "diagnostics"], seen
     labels = {
         getattr(entry, "category", None): getattr(entry, "category_label", None)
         for entry in entries
     }
     assert labels["live"] == "Turntable and live inputs"
+    assert labels["announcements"] == "Announcements"
     assert labels["radio"] == "Radio"
 
 
@@ -1005,3 +1026,340 @@ async def test_the_diagnostic_window_lands_under_the_storage_path(tmp_path: Any)
     written = list((tmp_path / "shazam_nowplaying" / "debug").glob("*.wav"))
     assert written, "no window was written under the storage path"
     await prov.cancel("dump")
+
+
+# --- side-end announcements ------------------------------------------------
+
+
+def _announcement_mass(uri: str) -> tuple[FakeMass, Any]:
+    """Build a fake server with one Office player using the line-in."""
+    mass = FakeMass()
+    player = SimpleNamespace(
+        player_id="office",
+        name="Office",
+        type=PlayerType.PLAYER,
+        active_source=uri,
+    )
+    mass.players.iter_players = MagicMock(return_value=[player])
+    mass.players.get_player = MagicMock(return_value=player)
+    mass.players.play_announcement = AsyncMock()
+    mass.players.select_source = AsyncMock()
+    return mass, player
+
+
+async def test_side_end_announces_after_the_gap() -> None:
+    """A gap that stays open long enough plays the reminder on the consuming player."""
+    details = _streamdetails()
+    mass, _player = _announcement_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_AFTER: 0.01,
+        },
+    )
+    assert await prov.start_analysis("side", details, PCM)
+    state = prov._state["side"]
+    cast("Any", state).detector = SimpleNamespace(gap_started_at=1.0, in_gap=True)
+
+    prov._on_segment_event("side", state, SegmentEvent(SegmentEventKind.GAP_START, at=1.0))
+    await asyncio.sleep(0.05)
+
+    mass.players.play_announcement.assert_awaited_once_with(
+        "office", message="End of side", pre_announce=False
+    )
+    await prov.cancel("side")
+
+
+async def test_music_coming_back_cancels_the_reminder() -> None:
+    """A gap that ends before the timer fires is an ordinary track change."""
+    details = _streamdetails()
+    mass, _player = _announcement_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_AFTER: 0.05,
+        },
+    )
+    assert await prov.start_analysis("side", details, PCM)
+    state = prov._state["side"]
+    cast("Any", state).detector = SimpleNamespace(gap_started_at=1.0, in_gap=True)
+
+    prov._on_segment_event("side", state, SegmentEvent(SegmentEventKind.GAP_START, at=1.0))
+    prov._on_segment_event("side", state, SegmentEvent(SegmentEventKind.LEVEL_RISE, at=2.0))
+    await asyncio.sleep(0.08)
+
+    assert not mass.players.play_announcement.called
+    await prov.cancel("side")
+
+
+async def test_radio_never_announces() -> None:
+    """A station has no side to end, so it is left alone."""
+    details = _streamdetails(MediaType.RADIO)
+    mass, _player = _announcement_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(prov, **{CONF_ANNOUNCE: True})
+    assert await prov.start_analysis("radio", details, PCM)
+    state = prov._state["radio"]
+
+    prov._on_segment_event("radio", state, SegmentEvent(SegmentEventKind.GAP_START, at=1.0))
+    await asyncio.sleep(0.05)
+
+    assert not mass.players.play_announcement.called
+    await prov.cancel("radio")
+
+
+def test_announcement_modes_build_the_right_command() -> None:
+    """Each mode maps to one Music Assistant announcement call."""
+    uri = _streamdetails().uri
+    prov = _provider(_announcement_mass(uri)[0])
+
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_CHIME,
+            CONF_ANNOUNCE_CHIME_URL: "http://example.test/chime.mp3",
+        },
+    )
+    assert prov._announcement_args() == {
+        "url": "http://example.test/chime.mp3",
+        "pre_announce": False,
+    }
+
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_CHIME_TEXT,
+            CONF_ANNOUNCE_CHIME_URL: "http://example.test/chime.mp3",
+        },
+    )
+    assert prov._announcement_args() == {
+        "message": "End of side",
+        "pre_announce": True,
+        "pre_announce_url": "http://example.test/chime.mp3",
+    }
+
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_TTS: "hass/tts.google_translate_pl_pl",
+        },
+    )
+    assert prov._announcement_args() == {
+        "message": "End of side",
+        "pre_announce": False,
+        "tts_engine": "hass/tts.google_translate_pl_pl",
+    }
+
+
+def test_chime_only_without_a_url_does_not_announce() -> None:
+    """Chime only needs an HTTP clip; MA's built-in chime is local to the server."""
+    uri = _streamdetails().uri
+    prov = _provider(_announcement_mass(uri)[0])
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_CHIME,
+            CONF_ANNOUNCE_CHIME_URL: "",
+        },
+    )
+
+    assert prov._announcement_args() is None
+
+
+async def test_the_input_is_reselected_after_the_clip() -> None:
+    """A clip on a fallback player must hand the line-in back, not leave it idle."""
+    details = _streamdetails()
+    mass, player = _announcement_mass(details.uri)
+
+    async def stop_the_input(*_args: Any, **_kwargs: Any) -> None:
+        player.active_source = "office"
+
+    mass.players.play_announcement = AsyncMock(side_effect=stop_the_input)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{CONF_ANNOUNCE: True, CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT},
+    )
+
+    assert await prov._announce_side_end(details.uri, "test") is True
+    mass.players.select_source.assert_awaited_once_with("office", details.uri)
+
+
+def test_announcement_prefers_the_device_over_its_group() -> None:
+    """Office is the player to speak on even when a group is also playing the input."""
+    uri = _streamdetails().uri
+    mass = FakeMass()
+    group = SimpleNamespace(
+        player_id="group",
+        name="All Players",
+        type=PlayerType.GROUP,
+        active_source=uri,
+    )
+    device = SimpleNamespace(
+        player_id="office",
+        name="Office",
+        type=PlayerType.PLAYER,
+        active_source=uri,
+    )
+    mass.players.iter_players = MagicMock(return_value=[group, device])
+    prov = _provider(mass)
+
+    assert prov._announcement_player(uri) is device
+
+
+async def test_no_player_using_the_input_means_no_announcement() -> None:
+    """Nothing is playing the input, so there is nowhere to speak."""
+    details = _streamdetails()
+    mass = FakeMass()
+    mass.players.iter_players = MagicMock(return_value=[])
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{CONF_ANNOUNCE: True, CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT},
+    )
+
+    assert await prov._announce_side_end(details.uri, "test") is False
+    assert not mass.players.play_announcement.called
+
+
+async def test_repeat_stops_after_the_maximum() -> None:
+    """The repeat loop plays the reminder again and then stops at the cap."""
+    details = _streamdetails()
+    mass, _player = _announcement_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_REPEAT: True,
+            CONF_ANNOUNCE_REPEAT_INTERVAL: 0.01,
+            CONF_ANNOUNCE_REPEAT_MAX: 2,
+        },
+    )
+
+    assert await prov._announce_side_end(details.uri, "test") is True
+    await asyncio.sleep(0.1)
+
+    assert mass.players.play_announcement.await_count == 3
+    prov._cancel_repeats(details.uri)
+
+
+async def test_music_returns_stops_the_repeat() -> None:
+    """A recognised track cancels a pending repeat."""
+    details = _streamdetails()
+    mass, _player = _announcement_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_REPEAT: True,
+            CONF_ANNOUNCE_REPEAT_INTERVAL: 0.1,
+            CONF_ANNOUNCE_REPEAT_MAX: 5,
+        },
+    )
+
+    assert await prov._announce_side_end(details.uri, "test") is True
+    prov._mark_music(details.uri)
+    await asyncio.sleep(0.05)
+
+    assert mass.players.play_announcement.await_count == 1
+
+
+async def test_leaving_the_input_stops_the_repeat() -> None:
+    """A player that switched to another source is not spoken to again."""
+    details = _streamdetails()
+    mass, player = _announcement_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_REPEAT: True,
+            CONF_ANNOUNCE_REPEAT_INTERVAL: 0.01,
+            CONF_ANNOUNCE_REPEAT_MAX: 5,
+        },
+    )
+
+    assert await prov._announce_side_end(details.uri, "test") is True
+    player.active_source = "another-source"
+    await asyncio.sleep(0.05)
+
+    assert mass.players.play_announcement.await_count == 1
+
+
+async def test_a_deep_gap_announces_without_waiting_for_the_timer() -> None:
+    """GAP_LONG is already a side end, so the reminder does not wait 30 s."""
+    details = _streamdetails()
+    mass, _player = _announcement_mass(details.uri)
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_AFTER: 30,
+        },
+    )
+    assert await prov.start_analysis("side", details, PCM)
+    state = prov._state["side"]
+
+    prov._on_segment_event(
+        "side",
+        state,
+        SegmentEvent(SegmentEventKind.GAP_LONG, at=1.0, duration=8.0, depth=18.0),
+    )
+    await asyncio.sleep(0.02)
+
+    mass.players.play_announcement.assert_awaited_once_with(
+        "office", message="End of side", pre_announce=False
+    )
+    await prov.cancel("side")
+
+
+async def test_repeat_follows_the_input_to_another_player() -> None:
+    """If the input moves to another player, the repeat speaks there instead."""
+    details = _streamdetails()
+    mass, first = _announcement_mass(details.uri)
+    second = SimpleNamespace(
+        player_id="office2",
+        name="Office 2",
+        type=PlayerType.PLAYER,
+        active_source=details.uri,
+    )
+    mass.players.iter_players = MagicMock(return_value=[first, second])
+    mass.players.get_player = MagicMock(
+        side_effect=lambda player_id: {"office": first, "office2": second}[player_id]
+    )
+    prov = _provider(mass)
+    _set_config(
+        prov,
+        **{
+            CONF_ANNOUNCE: True,
+            CONF_ANNOUNCE_MODE: ANNOUNCE_MODE_TEXT,
+            CONF_ANNOUNCE_REPEAT: True,
+            CONF_ANNOUNCE_REPEAT_INTERVAL: 0.01,
+            CONF_ANNOUNCE_REPEAT_MAX: 1,
+        },
+    )
+
+    assert await prov._announce_side_end(details.uri, "test") is True
+    first.active_source = None
+    await asyncio.sleep(0.1)
+
+    assert mass.players.play_announcement.await_count == 2
+    assert mass.players.play_announcement.await_args_list[1].args[0] == "office2"

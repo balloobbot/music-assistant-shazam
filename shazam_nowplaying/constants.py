@@ -31,6 +31,15 @@ CONF_LIVE_FALLBACK: Final[str] = "live_no_match_fallback"
 CONF_DUMP: Final[str] = "dump_window"
 CONF_TALK_FALLBACK: Final[str] = "radio_talk_fallback"
 CONF_TALK_MISSES: Final[str] = "radio_talk_after_misses"
+CONF_ANNOUNCE: Final[str] = "announce_side_end"
+CONF_ANNOUNCE_MODE: Final[str] = "announce_mode"
+CONF_ANNOUNCE_TEXT: Final[str] = "announce_text"
+CONF_ANNOUNCE_TTS: Final[str] = "announce_tts_engine"
+CONF_ANNOUNCE_AFTER: Final[str] = "announce_after_seconds"
+CONF_ANNOUNCE_CHIME_URL: Final[str] = "announce_chime_url"
+CONF_ANNOUNCE_REPEAT: Final[str] = "announce_repeat"
+CONF_ANNOUNCE_REPEAT_INTERVAL: Final[str] = "announce_repeat_seconds"
+CONF_ANNOUNCE_REPEAT_MAX: Final[str] = "announce_repeat_max"
 
 # Seconds between two recognitions. Shazam throttles bursts: the first request
 # answers in ~1.5 s, a rapid second one can be retried for a minute.
@@ -144,6 +153,33 @@ LIVE_MISSES: Final[int] = 3
 DEFAULT_TALK_MISSES: Final[int] = 1
 MIN_TALK_MISSES: Final[int] = 1
 MAX_TALK_MISSES: Final[int] = 5
+
+# Announcements when a side ends. The reminder is played through Music
+# Assistant's own announcement system on the player that consumes the input.
+DEFAULT_ANNOUNCE: Final[bool] = False
+ANNOUNCE_MODE_CHIME: Final[str] = "chime"
+ANNOUNCE_MODE_CHIME_TEXT: Final[str] = "chime_text"
+ANNOUNCE_MODE_TEXT: Final[str] = "text"
+DEFAULT_ANNOUNCE_MODE: Final[str] = ANNOUNCE_MODE_CHIME_TEXT
+DEFAULT_ANNOUNCE_TEXT: Final[str] = "End of side"
+# A public-domain two-tone chime published with this provider. The tag makes
+# the URL immutable; users can replace it with a file on their own server.
+DEFAULT_ANNOUNCE_CHIME_URL: Final[str] = (
+    "https://raw.githubusercontent.com/mikekacz/music-assistant-shazam/"
+    "main/shazam_nowplaying/chime.mp3"
+)
+# A side that ends with a shallow run-out never reaches the deep-gap test, so
+# the reminder is timed from the gap itself rather than from deep_gap_db.
+DEFAULT_ANNOUNCE_AFTER: Final[int] = 30
+MIN_ANNOUNCE_AFTER: Final[int] = 10
+MAX_ANNOUNCE_AFTER: Final[int] = 300
+DEFAULT_ANNOUNCE_REPEAT: Final[bool] = False
+DEFAULT_ANNOUNCE_REPEAT_INTERVAL: Final[int] = 60
+MIN_ANNOUNCE_REPEAT_INTERVAL: Final[int] = 30
+MAX_ANNOUNCE_REPEAT_INTERVAL: Final[int] = 1800
+DEFAULT_ANNOUNCE_REPEAT_MAX: Final[int] = 10
+MIN_ANNOUNCE_REPEAT_MAX: Final[int] = 0
+MAX_ANNOUNCE_REPEAT_MAX: Final[int] = 50
 
 # Extra audio kept beyond the window, so a short source buffer still fills one.
 RING_SLACK_SECONDS: Final[float] = 3.0

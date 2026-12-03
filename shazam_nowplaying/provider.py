@@ -20,13 +20,26 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from music_assistant_models.config_entries import ConfigEntry, ConfigValueOption
-from music_assistant_models.enums import ConfigEntryType, MediaType
+from music_assistant_models.enums import ConfigEntryType, MediaType, PlayerType
 from music_assistant_models.streamdetails import StreamMetadata
 
-from music_assistant.constants import CONF_LOG_LEVEL, VERBOSE_LOG_LEVEL
+from music_assistant.constants import CONF_LOG_LEVEL, CONF_VALUE_GLOBAL, VERBOSE_LOG_LEVEL
+from music_assistant.helpers.plugin_engines import create_tts_engine_config_entries
 from music_assistant.models.audio_analysis_provider import AudioAnalysisProvider
 
 from .constants import (
+    ANNOUNCE_MODE_CHIME,
+    ANNOUNCE_MODE_CHIME_TEXT,
+    ANNOUNCE_MODE_TEXT,
+    CONF_ANNOUNCE,
+    CONF_ANNOUNCE_AFTER,
+    CONF_ANNOUNCE_CHIME_URL,
+    CONF_ANNOUNCE_MODE,
+    CONF_ANNOUNCE_REPEAT,
+    CONF_ANNOUNCE_REPEAT_INTERVAL,
+    CONF_ANNOUNCE_REPEAT_MAX,
+    CONF_ANNOUNCE_TEXT,
+    CONF_ANNOUNCE_TTS,
     CONF_ARM_OFFSET,
     CONF_ARM_PERCENT,
     CONF_CONSENSUS,
@@ -53,6 +66,14 @@ from .constants import (
     CONF_TALK_FALLBACK,
     CONF_TALK_MISSES,
     CONF_WINDOW,
+    DEFAULT_ANNOUNCE,
+    DEFAULT_ANNOUNCE_AFTER,
+    DEFAULT_ANNOUNCE_CHIME_URL,
+    DEFAULT_ANNOUNCE_MODE,
+    DEFAULT_ANNOUNCE_REPEAT,
+    DEFAULT_ANNOUNCE_REPEAT_INTERVAL,
+    DEFAULT_ANNOUNCE_REPEAT_MAX,
+    DEFAULT_ANNOUNCE_TEXT,
     DEFAULT_ARM_OFFSET,
     DEFAULT_ARM_PERCENT,
     DEFAULT_CONSENSUS,
@@ -80,6 +101,9 @@ from .constants import (
     DEFAULT_TALK_MISSES,
     DEFAULT_WINDOW,
     LIVE_MISSES,
+    MAX_ANNOUNCE_AFTER,
+    MAX_ANNOUNCE_REPEAT_INTERVAL,
+    MAX_ANNOUNCE_REPEAT_MAX,
     MAX_ARM_OFFSET,
     MAX_ARM_PERCENT,
     MAX_CONSENSUS,
@@ -97,6 +121,9 @@ from .constants import (
     MAX_SPEECH_ENTER,
     MAX_TALK_MISSES,
     MAX_WINDOW,
+    MIN_ANNOUNCE_AFTER,
+    MIN_ANNOUNCE_REPEAT_INTERVAL,
+    MIN_ANNOUNCE_REPEAT_MAX,
     MIN_ARM_OFFSET,
     MIN_ARM_PERCENT,
     MIN_CONSENSUS,
@@ -237,6 +264,12 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         self._classifier: ClapClassifier | None = None
         self._state: dict[str, _SessionState] = {}
         self._duration_cache: dict[tuple[str, str], list[float]] = {}
+        # Announcements are keyed by the source URI, not by the session: the
+        # clip stops the source, which ends the session and starts a new one.
+        self._announce_tasks: dict[str, asyncio.Task[None]] = {}
+        self._repeat_tasks: dict[str, asyncio.Task[None]] = {}
+        self._music_at: dict[str, float] = {}
+        self._announced_at: dict[str, float] = {}
 
     async def handle_async_init(self) -> None:
         """Create the Shazam client once for every session to share."""
@@ -248,6 +281,16 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     async def get_config_entries(self) -> tuple[ConfigEntry, ...]:
         """Return the options of this provider instance."""
+        # The picker follows the TTS engine Music Assistant already uses unless
+        # the user chooses one; it also carries the alert when none is loaded.
+        tts_entries = await create_tts_engine_config_entries(
+            self.mass,
+            CONF_ANNOUNCE_TTS,
+            depends_on=CONF_ANNOUNCE,
+            category="announcements",
+        )
+        for entry in tts_entries:
+            entry.category_label = "Announcements"
         # Normal: what changes the behaviour a listener notices.
         # Advanced: numbers that only need touching when a source misbehaves.
         return (
@@ -445,6 +488,87 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 required=False,
             ),
             ConfigEntry(
+                key=CONF_ANNOUNCE,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_ANNOUNCE,
+                required=False,
+            ),
+            ConfigEntry(
+                key=CONF_ANNOUNCE_MODE,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_ANNOUNCE_MODE,
+                options=[
+                    ConfigValueOption(ANNOUNCE_MODE_CHIME, title="Chime only"),
+                    ConfigValueOption(ANNOUNCE_MODE_CHIME_TEXT, title="Chime and announcement"),
+                    ConfigValueOption(ANNOUNCE_MODE_TEXT, title="Announcement only"),
+                ],
+                required=False,
+                depends_on=CONF_ANNOUNCE,
+            ),
+            ConfigEntry(
+                key=CONF_ANNOUNCE_TEXT,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_ANNOUNCE_TEXT,
+                required=False,
+                depends_on=CONF_ANNOUNCE,
+            ),
+            *tts_entries,
+            ConfigEntry(
+                key=CONF_ANNOUNCE_AFTER,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_ANNOUNCE_AFTER,
+                range=(MIN_ANNOUNCE_AFTER, MAX_ANNOUNCE_AFTER),
+                required=False,
+                depends_on=CONF_ANNOUNCE,
+            ),
+            ConfigEntry(
+                key=CONF_ANNOUNCE_CHIME_URL,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.STRING,
+                default_value=DEFAULT_ANNOUNCE_CHIME_URL,
+                required=False,
+                depends_on=CONF_ANNOUNCE,
+            ),
+            ConfigEntry(
+                key=CONF_ANNOUNCE_REPEAT,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.BOOLEAN,
+                default_value=DEFAULT_ANNOUNCE_REPEAT,
+                required=False,
+                depends_on=CONF_ANNOUNCE,
+            ),
+            ConfigEntry(
+                key=CONF_ANNOUNCE_REPEAT_INTERVAL,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_ANNOUNCE_REPEAT_INTERVAL,
+                range=(MIN_ANNOUNCE_REPEAT_INTERVAL, MAX_ANNOUNCE_REPEAT_INTERVAL),
+                required=False,
+                depends_on=CONF_ANNOUNCE_REPEAT,
+            ),
+            ConfigEntry(
+                key=CONF_ANNOUNCE_REPEAT_MAX,
+                category="announcements",
+                category_label="Announcements",
+                type=ConfigEntryType.INTEGER,
+                default_value=DEFAULT_ANNOUNCE_REPEAT_MAX,
+                range=(MIN_ANNOUNCE_REPEAT_MAX, MAX_ANNOUNCE_REPEAT_MAX),
+                required=False,
+                depends_on=CONF_ANNOUNCE_REPEAT,
+                advanced=True,
+            ),
+            ConfigEntry(
                 key=CONF_RADIO,
                 category="radio",
                 category_label="Radio",
@@ -547,6 +671,14 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 await self.cancel(session_id)
                 continue
             await self._apply_config(state)
+        if not bool(self.get_config_value(CONF_ANNOUNCE, DEFAULT_ANNOUNCE)):
+            for uri in list(self._announce_tasks):
+                self._cancel_pending_announcement(uri)
+            for uri in list(self._repeat_tasks):
+                self._cancel_repeats(uri)
+        elif not self._announcement_repeat():
+            for uri in list(self._repeat_tasks):
+                self._cancel_repeats(uri)
         self.logger.info("Applied the new settings to %d running session(s)", len(self._state))
 
     async def _apply_config(self, state: _SessionState) -> None:
@@ -811,6 +943,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             # Nothing is in flight to cancel: just wake the loop so the new audio
             # is looked at instead of waiting out the quiet interval.
             self.logger.debug("Level rose on %s", session_id)
+            self._mark_music(state.streamdetails.uri)
             state.idle = False
             state.wake.set()
             return
@@ -819,11 +952,14 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             state.generation += 1
             self._cancel_request(state)
             self.logger.debug("Gap started on %s", session_id)
+            self._schedule_announcement(session_id, state)
             return
         if event.kind is SegmentEventKind.GAP_LONG:
             # The track is over even if the stylus never comes back down.
             self._fall_back_to_source(session_id, state, f"the gap lasted {event.duration:.1f}s")
+            self._announce_now(state, f"the gap lasted {event.duration:.1f}s")
             return
+        self._mark_music(state.streamdetails.uri)
         state.gap_at = event.at
         self.logger.debug("Gap of %.1fs ended on %s", event.duration, session_id)
         state.fast_path = True
@@ -848,6 +984,265 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         state.recent.clear()
         self.logger.info("Back to %s: %s", state.label, reason)
 
+    # --- side-end announcements -------------------------------------------
+
+    def _announcement_enabled(self, state: _SessionState) -> bool:
+        """Return whether this session may announce the end of a side."""
+        return not state.radio and bool(self.get_config_value(CONF_ANNOUNCE, DEFAULT_ANNOUNCE))
+
+    def _announcement_mode(self) -> str:
+        """Return the configured announcement mode."""
+        mode = str(
+            self.get_config_value(CONF_ANNOUNCE_MODE, DEFAULT_ANNOUNCE_MODE)
+            or DEFAULT_ANNOUNCE_MODE
+        )
+        if mode not in (ANNOUNCE_MODE_CHIME, ANNOUNCE_MODE_CHIME_TEXT, ANNOUNCE_MODE_TEXT):
+            return DEFAULT_ANNOUNCE_MODE
+        return mode
+
+    def _announcement_text(self) -> str:
+        """Return the text to speak, falling back to the default when empty."""
+        text = str(
+            self.get_config_value(CONF_ANNOUNCE_TEXT, DEFAULT_ANNOUNCE_TEXT)
+            or DEFAULT_ANNOUNCE_TEXT
+        ).strip()
+        return text or DEFAULT_ANNOUNCE_TEXT
+
+    def _announcement_chime_url(self) -> str:
+        """Return the HTTP chime address, or an empty string when unset."""
+        return str(
+            self.get_config_value(CONF_ANNOUNCE_CHIME_URL, DEFAULT_ANNOUNCE_CHIME_URL) or ""
+        ).strip()
+
+    def _announcement_tts_engine(self) -> str | None:
+        """Return the selected TTS engine, or None to follow the server default."""
+        value = str(
+            self.get_config_value(CONF_ANNOUNCE_TTS, CONF_VALUE_GLOBAL) or CONF_VALUE_GLOBAL
+        )
+        return None if value == CONF_VALUE_GLOBAL else value
+
+    def _announcement_delay(self) -> float:
+        """Return how long a gap must stay open before the reminder."""
+        return float(
+            self.get_config_value(CONF_ANNOUNCE_AFTER, DEFAULT_ANNOUNCE_AFTER)
+            or DEFAULT_ANNOUNCE_AFTER
+        )
+
+    def _announcement_repeat(self) -> bool:
+        """Return whether the reminder repeats while nothing is playing."""
+        return bool(self.get_config_value(CONF_ANNOUNCE_REPEAT, DEFAULT_ANNOUNCE_REPEAT))
+
+    def _announcement_repeat_interval(self) -> float:
+        """Return the seconds between two reminders."""
+        return float(
+            self.get_config_value(CONF_ANNOUNCE_REPEAT_INTERVAL, DEFAULT_ANNOUNCE_REPEAT_INTERVAL)
+            or DEFAULT_ANNOUNCE_REPEAT_INTERVAL
+        )
+
+    def _announcement_repeat_max(self) -> int:
+        """Return the maximum number of repeats, 0 meaning until music returns."""
+        return int(
+            self.get_config_value(CONF_ANNOUNCE_REPEAT_MAX, DEFAULT_ANNOUNCE_REPEAT_MAX) or 0
+        )
+
+    def _schedule_announcement(self, session_id: str, state: _SessionState) -> None:
+        """Wait out the gap, then announce if the input never came back."""
+        if not self._announcement_enabled(state):
+            return
+        uri = state.streamdetails.uri
+        if uri in self._announce_tasks:
+            return
+        gap_start = state.detector.gap_started_at
+        if gap_start is None:
+            return
+        started = time.time()
+        self._announce_tasks[uri] = self.mass.create_task(
+            self._wait_for_side_end(session_id, state, gap_start, started)
+        )
+
+    async def _wait_for_side_end(
+        self,
+        session_id: str,
+        state: _SessionState,
+        gap_start: float,
+        started: float,
+    ) -> None:
+        """Announce once a gap has stayed open for the configured time."""
+        uri = state.streamdetails.uri
+        delay = self._announcement_delay()
+        try:
+            await asyncio.sleep(delay)
+            if state.stopped or session_id not in self._state:
+                return
+            if not state.detector.in_gap or state.detector.gap_started_at != gap_start:
+                return
+            if self._music_at.get(uri, 0.0) > started:
+                # music came back while the timer was running
+                return
+            self.mass.create_task(
+                self._announce_side_end(uri, f"the gap stayed open for {delay:.0f}s")
+            )
+        finally:
+            self._announce_tasks.pop(uri, None)
+
+    def _announce_now(self, state: _SessionState, reason: str) -> None:
+        """Announce immediately, without waiting out the gap timer."""
+        if not self._announcement_enabled(state):
+            return
+        uri = state.streamdetails.uri
+        self._cancel_pending_announcement(uri)
+        self.mass.create_task(self._announce_side_end(uri, reason))
+
+    def _cancel_pending_announcement(self, uri: str) -> None:
+        """Drop the timer that is waiting for a gap to become a side end."""
+        task = self._announce_tasks.pop(uri, None)
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _cancel_repeats(self, uri: str) -> None:
+        """Stop repeating the reminder for a source."""
+        task = self._repeat_tasks.pop(uri, None)
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _mark_music(self, uri: str) -> None:
+        """Record that music is playing again, cancelling any reminder."""
+        self._music_at[uri] = time.time()
+        self._cancel_pending_announcement(uri)
+        self._cancel_repeats(uri)
+
+    def _announcement_player(self, uri: str) -> Any | None:
+        """Return the player that is playing this input, preferring a device over a group."""
+        players = [
+            player
+            for player in self.mass.players.iter_players(False, False)
+            if player.active_source == uri
+        ]
+        if not players:
+            return None
+        for player in players:
+            if player.type != PlayerType.GROUP:
+                return player
+        return players[0]
+
+    def _announcement_args(self) -> dict[str, Any] | None:
+        """Return the arguments for Music Assistant's announcement command."""
+        mode = self._announcement_mode()
+        chime = self._announcement_chime_url()
+        if mode == ANNOUNCE_MODE_CHIME:
+            if not chime:
+                self.logger.warning(
+                    "Not announcing: chime only needs an HTTP chime URL in the settings"
+                )
+                return None
+            return {"url": chime, "pre_announce": False}
+        text = self._announcement_text()
+        if not text:
+            return None
+        args: dict[str, Any] = {
+            "message": text,
+            "pre_announce": mode == ANNOUNCE_MODE_CHIME_TEXT,
+        }
+        if mode == ANNOUNCE_MODE_CHIME_TEXT and chime:
+            args["pre_announce_url"] = chime
+        if (engine := self._announcement_tts_engine()) is not None:
+            args["tts_engine"] = engine
+        return args
+
+    async def _announce_side_end(
+        self,
+        uri: str,
+        reason: str,
+        *,
+        force: bool = False,
+        start_repeat: bool = True,
+    ) -> bool:
+        """Play the side-end reminder on the player using this input."""
+        if not bool(self.get_config_value(CONF_ANNOUNCE, DEFAULT_ANNOUNCE)):
+            return False
+        if not force and self._announced_at.get(uri, 0.0) > self._music_at.get(uri, 0.0):
+            # this quiet stretch already had its reminder
+            return False
+        player = self._announcement_player(uri)
+        if player is None:
+            self.logger.debug("Not announcing %s: no player is using this input", uri)
+            return False
+        args = self._announcement_args()
+        if args is None:
+            return False
+        self.logger.info("Announcing the end of the side on %s (%s)", player.name, reason)
+        try:
+            await self.mass.players.play_announcement(player.player_id, **args)
+        except Exception as err:  # noqa: BLE001 - a reminder must never kill recognition
+            self.logger.warning("Could not announce on %s: %s", player.name, err)
+            return False
+        self._announced_at[uri] = time.time()
+        await self._restore_source(player.player_id, uri)
+        if start_repeat:
+            self._start_repeats(uri, player.player_id)
+        return True
+
+    async def _restore_source(self, player_id: str, uri: str) -> None:
+        """Keep the input selected after the clip, so the next side still plays."""
+        player = self.mass.players.get_player(player_id)
+        if player is None or player.active_source == uri:
+            return
+        if player.active_source not in (None, player_id):
+            # the user chose another source while the clip played; do not steal it
+            return
+        try:
+            await self.mass.players.select_source(player_id, uri)
+            self.logger.info("Re-selected %s on %s after the announcement", uri, player.name)
+        except Exception as err:  # noqa: BLE001 - the reminder is best effort
+            self.logger.warning("Could not re-select %s on %s: %s", uri, player.name, err)
+
+    def _start_repeats(self, uri: str, player_id: str) -> None:
+        """Repeat the reminder while the input stays quiet and selected."""
+        if not self._announcement_repeat():
+            return
+        if uri in self._repeat_tasks:
+            return
+        self._repeat_tasks[uri] = self.mass.create_task(self._repeat_loop(uri, player_id))
+
+    async def _repeat_loop(self, uri: str, player_id: str) -> None:  # noqa: PLR0911
+        """Play the reminder again until music returns or the input is left."""
+        interval = self._announcement_repeat_interval()
+        maximum = self._announcement_repeat_max()
+        count = 0
+        try:
+            while True:
+                await asyncio.sleep(interval)
+                if maximum and count >= maximum:
+                    self.logger.debug("Stopped repeating the reminder for %s after %d", uri, count)
+                    return
+                if self._music_at.get(uri, 0.0) > self._announced_at.get(uri, 0.0):
+                    return
+                if self._announcement_player(uri) is None:
+                    # The input was stopped (MA's 60 s silence hold) or moved. Re-select
+                    # it on the player that had it; if that player chose another
+                    # source, the input is no longer connected and the repeat ends.
+                    fallback = self.mass.players.get_player(player_id)
+                    if fallback is None:
+                        return
+                    if fallback.active_source not in (None, player_id):
+                        self.logger.debug("The player left %s; stopping the reminder", uri)
+                        return
+                    try:
+                        await self.mass.players.select_source(player_id, uri)
+                    except Exception as err:  # noqa: BLE001 - the loop is best effort
+                        self.logger.warning("Could not re-select %s for the reminder: %s", uri, err)
+                        return
+                    await asyncio.sleep(1)
+                    if self._announcement_player(uri) is None:
+                        return
+                if not await self._announce_side_end(
+                    uri, "the input is still quiet", force=True, start_repeat=False
+                ):
+                    return
+                count += 1
+        finally:
+            self._repeat_tasks.pop(uri, None)
+
     @staticmethod
     def _cancel_request(state: _SessionState) -> None:
         """Stop a Shazam request whose audio no longer matches what plays."""
@@ -863,6 +1258,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         state = self._state.pop(session_id, None)
         if state is not None:
             state.stopped = True
+            self._cancel_pending_announcement(state.streamdetails.uri)
             self._cancel_request(state)
             if state.speech_task is not None:
                 state.speech_task.cancel()
@@ -875,6 +1271,12 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     async def unload(self, is_removed: bool = False) -> None:
         """Stop every session and close the Shazam client."""
+        for uri in list(self._announce_tasks):
+            self._cancel_pending_announcement(uri)
+        for uri in list(self._repeat_tasks):
+            self._cancel_repeats(uri)
+        self._music_at.clear()
+        self._announced_at.clear()
         for session_id in list(self._state):
             await self.cancel(session_id)
         if self._shazam is not None:
@@ -1448,6 +1850,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
         self._fall_back_to_source(
             session_id, state, f"nothing matched in {state.misses} attempts in a row"
         )
+        if not state.radio and state.streamdetails.uri not in self._announce_tasks:
+            # no gap timer was running, so this fallback is the only side-end signal
+            self._announce_now(state, f"nothing matched in {state.misses} attempts in a row")
         state.relock_single = True
         if not state.radio:
             # A record that has ended leaves nothing to recognise: stop asking
@@ -1516,6 +1921,7 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
 
     def _report(self, session_id: str, state: _SessionState, result: Recognition) -> None:
         """Report the recognised track, and stop when the stream refuses the report."""
+        self._mark_music(state.streamdetails.uri)
         state.idle = False
         same_track = state.reported is not None and self._track_family(
             state.reported

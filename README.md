@@ -46,8 +46,8 @@ in dev mode with this folder as its provider source.
 ## Options
 
 The settings screen groups them: **General**, then **Turntable and live inputs**, then
-**Radio**, then **Diagnostics**. Anything marked *advanced* only needs touching when a source
-misbehaves; the reasoning behind each number is in
+**Announcements**, then **Radio**, then **Diagnostics**. Anything marked *advanced* only
+needs touching when a source misbehaves; the reasoning behind each number is in
 [docs/signal-and-settings.md](docs/signal-and-settings.md).
 
 ### General
@@ -80,6 +80,41 @@ misbehaves; the reasoning behind each number is in
 | Stop waiting this long before the track ends *(advanced)* | 15 s | the quiet wait never runs past this point |
 | Wait this long while nothing is playing *(advanced)* | 300 s | after the card falls back, until the level rises again |
 
+### Announcements
+
+| Option | Default | Meaning |
+| :-- | :-- | :-- |
+| Announce the end of a side | off | speak or chime a reminder on the player using the input |
+| What to play | Chime and announcement | `Chime only`, `Chime and announcement`, or `Announcement only` |
+| Announcement text | `End of side` | words spoken by the TTS engine; use the language of the chosen voice |
+| Announcement voice | server default | any TTS engine Music Assistant knows |
+| Quiet before announcing | 30 s | timed from the gap start, not from the deep-gap threshold |
+| Chime URL | public CC0 chime | HTTP clip for `Chime only` and the pre-announce chime; see below |
+| Repeat while nothing is playing | off | keep reminding while the input is selected and quiet |
+| Repeat every | 60 s | seconds between reminders |
+| Maximum repeats *(advanced)* | 10 | 0 repeats until music returns or the input is switched away |
+
+The reminder goes through Music Assistant's announcement system, so it briefly stops the
+input for the clip and then re-selects it. It is timed from the **gap start** (30 s by
+default), not from the deep-gap test: a run-out can sit only 11 dB below the music and never
+reach the 15 dB deep-gap threshold, while the side is still over. `GAP_LONG` and the
+three-miss fallback also trigger it, whichever comes first.
+
+**Chime URL** must be an HTTP address ending in `.mp3`, `.wav`, `.flac`, `.ogg`, `.m4a` or
+`.aac`. Music Assistant's built-in chime is a local file and cannot be used for `Chime only`.
+The default is the public-domain two-tone chime in `shazam_nowplaying/chime.mp3`, released
+under CC0. To host your own on Home Assistant, put the file in `/config/www/` and use
+`http://<home-assistant>:8123/local/<file>.mp3`; it must be reachable by Music Assistant and
+by the player. Leave the field empty to use Music Assistant's own chime for
+`Chime and announcement`; `Chime only` then has nothing to play.
+
+**Repeating** is for a side that keeps spinning in the run-out. After the first reminder the
+provider repeats it while the player still has the input selected and nothing has been
+recognised; a new track or `Level rise` stops it, as does switching the player away. Music
+Assistant stops a silent Sendspin input after 60 seconds, so the provider re-selects the input
+after each clip; a 60 s repeat keeps it alive. A manual stop to idle is indistinguishable from
+that automatic stop, so the repeat re-selects in that case too.
+
 ### Radio
 
 | Option | Default | Meaning |
@@ -99,7 +134,7 @@ at all. See [docs/signal-and-settings.md](docs/signal-and-settings.md#7-stage-6-
 
 | Option | Default | Meaning |
 | :-- | :-- | :-- |
-| Dump one window per session *(advanced)* | off | writes 12 s of what Shazam hears to `/data/shazam-debug` |
+| Dump one window per session *(advanced)* | off | writes 12 s of what Shazam hears under `<storage>/shazam_nowplaying/debug` |
 
 ## Testing it yourself
 
@@ -369,3 +404,6 @@ audio-analysis live-source hooks.
 ## Licence
 
 Apache-2.0.
+
+`shazam_nowplaying/chime.mp3` is a two-tone sine chime generated for this project and
+released under CC0-1.0; see [shazam_nowplaying/chime.LICENSE](shazam_nowplaying/chime.LICENSE).

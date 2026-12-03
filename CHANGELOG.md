@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.0 — unreleased
+
+A record side can now announce that it has ended.
+
+- **The end of a side can play a reminder** on the player that is using the live input. It goes
+  through Music Assistant's own announcement system, so it briefly interrupts the input and hands
+  it back afterwards.
+- **Three modes**: chime only, chime and announcement, or announcement only. The spoken text and
+  the TTS voice are settings; the voice list comes from Music Assistant, so any installed TTS
+  engine works and the default follows the server's announcement engine.
+- **The reminder is timed from the gap, not from `deep_gap_db`.** A shallow run-out can sit only
+  11 dB below the music and never reach the 15 dB deep-gap test; the side is still over. The
+  default is 30 seconds, with `GAP_LONG` and the three-miss fallback as earlier or later triggers.
+- **The input is re-selected after the clip.** The announcement stops the source; when Music
+  Assistant leaves it unselected, the provider puts it back so the next side still plays.
+- **An optional repeat** keeps reminding while the input stays selected and nothing is recognised,
+  every 60 seconds by default, with a cap and a stop on new music or a source switch.
+- **A public-domain chime** ships with the provider (`shazam_nowplaying/chime.mp3`, CC0-1.0). The
+  chime is an HTTP URL because Music Assistant's built-in chime is a local file; the docs show how
+  to host one on Home Assistant instead.
+
 ## 0.4.1 — 2026-12-02
 
 Follow-up to the catalog reading of 0.4.0, which accepted the release and left three suggestions.
