@@ -109,7 +109,8 @@ three-miss fallback also trigger it, whichever comes first.
 **Chime URL** must be an HTTP address ending in `.mp3`, `.wav`, `.flac`, `.ogg`, `.m4a` or
 `.aac`. Music Assistant's built-in chime is a local file and cannot be used for `Chime only`.
 The default is the public-domain two-tone chime in `shazam_nowplaying/chime.mp3`, released
-under CC0. To host your own on Home Assistant, put the file in `/config/www/` and use
+under CC0 and pinned to the commit that published it, so the clip cannot change without a
+new commit. To host your own on Home Assistant, put the file in `/config/www/` and use
 `http://<home-assistant>:8123/local/<file>.mp3`; it must be reachable by Music Assistant and
 by the player. Leave the field empty to use Music Assistant's own chime for
 `Chime and announcement`; `Chime only` then has nothing to play.

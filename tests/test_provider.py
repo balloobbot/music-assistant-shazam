@@ -59,6 +59,7 @@ from shazam_nowplaying.constants import (
     CONF_GAP_DROP,
     CONF_RADIO_GAP_DROP,
     CONF_SPEECH,
+    DEFAULT_ANNOUNCE_CHIME_URL,
 )
 from shazam_nowplaying.provider import ShazamNowPlayingProvider
 from shazam_nowplaying.recognizer import Recognition
@@ -1181,6 +1182,15 @@ def test_announcement_modes_build_the_right_command() -> None:
         "pre_announce": False,
         "tts_engine": "hass/tts.google_translate_pl_pl",
     }
+
+
+def test_default_chime_url_is_pinned_to_a_commit() -> None:
+    """The default chime must not follow a branch; a commit freezes its bytes."""
+    assert "/main/" not in DEFAULT_ANNOUNCE_CHIME_URL
+    commit = DEFAULT_ANNOUNCE_CHIME_URL.split("/music-assistant-shazam/", 1)[1].split("/", 1)[0]
+    assert len(commit) == 40, "the default chime URL must pin a full commit"
+    assert all(char in "0123456789abcdef" for char in commit)
+    assert DEFAULT_ANNOUNCE_CHIME_URL.endswith("/shazam_nowplaying/chime.mp3")
 
 
 def test_chime_only_without_a_url_does_not_announce() -> None:

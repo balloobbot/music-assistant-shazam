@@ -170,11 +170,12 @@ ANNOUNCE_REASON_GAP: Final[str] = "gap"
 ANNOUNCE_REASON_GAP_LONG: Final[str] = "gap_long"
 ANNOUNCE_REASON_FALLBACK: Final[str] = "fallback"
 ANNOUNCE_REASON_REPEAT: Final[str] = "repeat"
-# A public-domain two-tone chime published with this provider. The tag makes
-# the URL immutable; users can replace it with a file on their own server.
+# A public-domain two-tone chime published with this provider. The URL points
+# at the commit that published the file, not a branch, so the clip cannot change
+# without a new commit; users can replace it with a file on their own server.
 DEFAULT_ANNOUNCE_CHIME_URL: Final[str] = (
     "https://raw.githubusercontent.com/mikekacz/music-assistant-shazam/"
-    "main/shazam_nowplaying/chime.mp3"
+    "c8ef61174f6c8cb090016c7fbc71ac1a21737f70/shazam_nowplaying/chime.mp3"
 )
 # A side that ends with a shallow run-out never reaches the deep-gap test, so
 # the reminder is timed from the gap itself rather than from deep_gap_db.
