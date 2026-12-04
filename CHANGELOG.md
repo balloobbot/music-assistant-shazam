@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 — 2026-12-04
+
+Follow-up to the catalog reading of 0.5.0, which accepted the release and asked for one change.
+
+- **The default chime URL no longer follows `main`.** It is pinned to the commit that published
+  `shazam_nowplaying/chime.mp3` (`c8ef611`), so the clip cannot change without a new commit —
+  the immutability the adjacent comment always claimed. The saved value of an existing install is
+  untouched; the new default applies to new setups.
+- **A test guards the pin**: the default must name a full 40-character commit and no branch.
+
 ## 0.5.0 — 2026-12-03
 
 A record side can now announce that it has ended.
