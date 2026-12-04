@@ -1514,17 +1514,21 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             if state.ring.seconds < state.window:
                 next_due = time.monotonic() + 1.0
                 continue
-            sample = self._sample_for_shazam(state)
-            if sample is None:
+            # Converting and measuring a window in Python takes most of a second on a small
+            # ARM host. On the event loop that stalls every stream the server plays.
+            prepared = await asyncio.to_thread(
+                self._prepare_window, state, state.ring.read_last(state.window)
+            )
+            # The session may have ended while the thread ran
+            if prepared is None or state.stopped or session_id not in self._state:
                 state.stopped = True
                 return
-            level = pcm_rms_dbfs(sample)
+            sample, level, (peak_dbfs, dc_dbfs, clipped) = prepared
             if level < state.silence_dbfs:
                 self.logger.debug("Skipping %s: %.1f dBFS is below the gate", session_id, level)
                 next_due = time.monotonic() + state.interval
                 continue
             self._maybe_dump(session_id, state, sample)
-            peak_dbfs, dc_dbfs, clipped = self._window_stats(sample)
             state.last_level = level
             state.last_peak = peak_dbfs
             state.last_dc = dc_dbfs
@@ -2109,9 +2113,21 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
                 return True
         return self._confirmed(state, result)
 
-    def _sample_for_shazam(self, state: _SessionState) -> bytes | None:
-        """Return the newest window as 16-bit PCM, or None when it cannot be converted."""
-        sample = state.ring.read_last(state.window)
+    def _prepare_window(
+        self, state: _SessionState, window: bytes
+    ) -> tuple[bytes, float, tuple[float, float, float]] | None:
+        """
+        Return a window as 16-bit PCM with its level and stats, or None when it cannot be converted.
+
+        Runs in a worker thread, so it reads only the session format, never the ring.
+        """
+        sample = self._sample_for_shazam(state, window)
+        if sample is None:
+            return None
+        return sample, pcm_rms_dbfs(sample), self._window_stats(sample)
+
+    def _sample_for_shazam(self, state: _SessionState, sample: bytes) -> bytes | None:
+        """Return a window as 16-bit PCM, or None when it cannot be converted."""
         if state.sample_width == 2 and not state.float_samples:
             return sample
         try:

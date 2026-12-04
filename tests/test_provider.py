@@ -62,7 +62,7 @@ from shazam_nowplaying.constants import (
     DEFAULT_ANNOUNCE_CHIME_URL,
 )
 from shazam_nowplaying.provider import ShazamNowPlayingProvider
-from shazam_nowplaying.recognizer import Recognition
+from shazam_nowplaying.recognizer import Recognition, downconvert_to_s16
 from shazam_nowplaying.segmenter import SegmentEvent, SegmentEventKind
 
 PCM = AudioFormat(content_type=ContentType.PCM_S16LE, sample_rate=8000, bit_depth=16, channels=2)
@@ -380,6 +380,51 @@ async def test_a_float_source_is_converted_and_recognised() -> None:
     rms = (sum(sample * sample for sample in samples) / len(samples)) ** 0.5
     assert -5.5 < 20 * math.log10(rms / 32768) < -3.0
     await provider.cancel(session_id)
+
+
+async def test_preparing_a_window_does_not_stall_the_event_loop(monkeypatch: Any) -> None:
+    """The window is converted in a thread, so the server keeps feeding its players."""
+
+    def slow_convert(pcm: bytes, sample_width: int, *, float_samples: bool) -> bytes:
+        # As slow as a 12 s window takes in Python on a small ARM host
+        time.sleep(0.5)
+        return downconvert_to_s16(pcm, sample_width, float_samples=float_samples)
+
+    monkeypatch.setattr("shazam_nowplaying.provider.downconvert_to_s16", slow_convert)
+    mass = FakeMass()
+    provider = _provider(mass)
+    provider._shazam = FakeShazam()
+    audio_format = AudioFormat(
+        content_type=ContentType.PCM_F32LE, sample_rate=8000, bit_depth=32, channels=2
+    )
+    details = StreamDetails(
+        provider="sendspin--test",
+        item_id="turntable",
+        audio_format=audio_format,
+        media_type=MediaType.AUDIO_SOURCE,
+        stream_type=StreamType.CUSTOM,
+    )
+    session_id = "stall-1"
+    longest = 0.0
+
+    async def tick() -> None:
+        nonlocal longest
+        last = time.monotonic()
+        while True:
+            await asyncio.sleep(0.01)
+            now = time.monotonic()
+            longest = max(longest, now - last)
+            last = now
+
+    ticker = asyncio.create_task(tick())
+    assert await provider.start_analysis(session_id, details, audio_format) is True
+    provider._state[session_id].interval = 0.02
+    await provider.process_pcm_chunk(session_id, _tone_float(13.0))
+    await _wait_for(lambda: bool(mass.shown))
+    ticker.cancel()
+    await provider.cancel(session_id)
+
+    assert longest < 0.25
 
 
 async def test_a_known_track_is_checked_rarely_until_its_end() -> None:
