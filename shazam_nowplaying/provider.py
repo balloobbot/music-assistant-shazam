@@ -1514,9 +1514,9 @@ class ShazamNowPlayingProvider(AudioAnalysisProvider):
             if state.ring.seconds < state.window:
                 next_due = time.monotonic() + 1.0
                 continue
-            # Converting and measuring a window in Python takes most of a second on a small
-            # ARM host. On the event loop that stalls every stream the server plays.
-            prepared = await asyncio.to_thread(
+            # Even with numpy a window takes tens of milliseconds on a small ARM host, and a
+            # live AirPlay stream has little more margin than that
+            prepared = await self._run_offloaded(
                 self._prepare_window, state, state.ring.read_last(state.window)
             )
             # The session may have ended while the thread ran
