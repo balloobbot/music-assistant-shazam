@@ -233,6 +233,15 @@ def test_downconvert_clips_float_above_full_scale() -> None:
     assert out == (32767, -32767)
 
 
+def test_downconvert_turns_float_nan_into_silence() -> None:
+    """A NaN float sample becomes silence rather than a full-scale click."""
+    pcm = struct.pack("<ff", float("nan"), 0.5)
+
+    out = struct.unpack("<hh", downconvert_to_s16(pcm, 4, float_samples=True))
+
+    assert out == (0, 16383)
+
+
 def test_downconvert_leaves_16_bit_alone() -> None:
     """16-bit input needs no conversion at all."""
     pcm = _samples(4)

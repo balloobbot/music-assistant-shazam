@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import io
 import math
-import sys
 import wave
-from array import array
 from dataclasses import dataclass
 from typing import Any
+
+import numpy as np
 
 # The window Shazam clients send. Longer finds nothing, shorter loses accuracy.
 WINDOW_SECONDS = 12.0
@@ -60,24 +60,11 @@ def pcm_rms_dbfs(pcm: bytes, sample_width: int = 2) -> float:
     if sample_width != 2:
         msg = f"rms only supports 16-bit PCM, got {sample_width} bytes per sample"
         raise ValueError(msg)
-    if len(pcm) < sample_width:
+    samples = np.frombuffer(pcm, dtype="<i2", count=len(pcm) // 2)[::_RMS_STRIDE]
+    if samples.size == 0:
         return -math.inf
-    samples = array("h")
-    samples.frombytes(pcm[: len(pcm) - len(pcm) % 2])
-    # Byteswap on big-endian hosts so the samples read as little-endian.
-    if sys.byteorder == "big":
-        samples.byteswap()
-    if not samples:
-        return -math.inf
-    total = 0
-    count = 0
-    for index in range(0, len(samples), _RMS_STRIDE):
-        value = samples[index]
-        total += value * value
-        count += 1
-    if count == 0:
-        return -math.inf
-    rms = math.sqrt(total / count)
+    wide = samples.astype(np.int64)
+    rms = math.sqrt(int(np.dot(wide, wide)) / samples.size)
     if rms <= 0:
         return -math.inf
     return 20.0 * math.log10(rms / _S16_FULL_SCALE)
@@ -99,31 +86,17 @@ def downconvert_to_s16(pcm: bytes, sample_width: int, *, float_samples: bool) ->
         return pcm
     if sample_width == 3:
         # 24-bit little-endian: the upper two bytes of each sample are the s16 value
-        usable = len(pcm) - len(pcm) % 3
-        trimmed = bytearray(usable // 3 * 2)
-        for index in range(0, usable, 3):
-            offset = index // 3 * 2
-            trimmed[offset] = pcm[index + 1]
-            trimmed[offset + 1] = pcm[index + 2]
-        return bytes(trimmed)
+        frames = np.frombuffer(pcm, dtype=np.uint8, count=len(pcm) - len(pcm) % 3)
+        return frames.reshape(-1, 3)[:, 1:].tobytes()
     if sample_width == 4:
+        count = len(pcm) // 4
         if float_samples:
-            floats: array[float] = array("f")
-            floats.frombytes(pcm[: len(pcm) - len(pcm) % 4])
-            if sys.byteorder == "big":
-                floats.byteswap()
-            from_float = array("h", (int(max(-1.0, min(1.0, value)) * 32767) for value in floats))
-            if sys.byteorder == "big":
-                from_float.byteswap()
-            return from_float.tobytes()
-        integers: array[int] = array("i")
-        integers.frombytes(pcm[: len(pcm) - len(pcm) % 4])
-        if sys.byteorder == "big":
-            integers.byteswap()
-        from_int = array("h", (value >> 16 for value in integers))
-        if sys.byteorder == "big":
-            from_int.byteswap()
-        return from_int.tobytes()
+            # Scaled in double precision and truncated toward zero; NaN becomes silence
+            floats = np.frombuffer(pcm, dtype="<f4", count=count).astype(np.float64)
+            scaled = np.nan_to_num(np.clip(floats, -1.0, 1.0), nan=0.0) * 32767
+            return scaled.astype("<i2").tobytes()
+        integers = np.frombuffer(pcm, dtype="<i4", count=count)
+        return (integers >> 16).astype("<i2").tobytes()
     msg = f"unsupported sample width: {sample_width}"
     raise ValueError(msg)
 
